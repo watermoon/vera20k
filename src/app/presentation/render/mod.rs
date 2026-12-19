@@ -1580,6 +1580,16 @@ fn upload_to_gpu(
         state.match_state.match_presentation,
         crate::ui::field_layout::FieldPart::Messages,
     );
+    // The single-player mission panel lays out its own dispatches. Keep
+    // chat editing, IME and ordinary matches on the original message HUD.
+    let show_dispatches = show_messages
+        && state
+            .match_state
+            .match_presentation
+            .effects()
+            .mission_progress
+            .is_some()
+        && state.match_state.messages.list().edit_line().is_none();
     let mut message_hud = state
         .match_state
         .match_presentation
@@ -1591,7 +1601,7 @@ fn upload_to_gpu(
             &state.renderer.bit_font,
             state.frontend.screen,
             state.match_state.messages.list(),
-            show_messages,
+            show_messages && !show_dispatches,
             [state.match_state.input.camera_x(), state.match_state.input.camera_y()],
             &mut message_hud,
         );
@@ -1691,6 +1701,7 @@ fn upload_to_gpu(
         state.match_state.as_view(),
         state.strings,
         state.settings,
+        show_dispatches,
         &mut tooltip_fill,
         &mut tooltip_text,
     );

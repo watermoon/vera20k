@@ -1,6 +1,7 @@
 //! Opt-in briefing and live objectives for the Wanping timed defence.
 
 use super::mission_navigation::{self as nav, Area, Book, BoxPx, Point};
+mod dispatches;
 mod field;
 mod journal;
 
@@ -113,6 +114,11 @@ const WHITE: Color = [245, 246, 235];
 const DARK: Color = [16, 25, 30];
 const EDGE: Color = [85, 107, 110];
 const MUTED: Color = [196, 214, 216];
+
+fn body_height(tracker_width: i32) -> i32 {
+    (25 * tracker_width / 390).max(1)
+}
+
 fn rgb(c: Color) -> [f32; 3] {
     c.map(|v| f32::from(v) / 255.0)
 }
@@ -227,7 +233,8 @@ impl Panel<'_> {
             s.text("KW:VICTORY"),
             s.text("KW:HOLD").replace("{duration}", duration)
         );
-        self.line([left, y + unit(27), unit(198), unit(25)], &goal, GREEN, 0.0);
+        let body = body_height(w);
+        self.line([left, y + unit(27), unit(198), body], &goal, GREEN, 0.0);
         let clock = if p.triggered == Some(Condition::Held) {
             format!("+ {}", s.text("KW:TRIGGERED"))
         } else {
@@ -272,7 +279,7 @@ impl Panel<'_> {
                 self.rect([x + 2, top - unit(6), w - 4, unit(38)], [75, 35, 33], 1.0);
             }
             self.line(
-                [left, top, unit(180), unit(25)],
+                [left, top, unit(180), body],
                 &label,
                 if hit { RED } else { WHITE },
                 0.0,
@@ -283,7 +290,7 @@ impl Panel<'_> {
                 status.clone()
             };
             self.line(
-                [left + unit(180), top, unit(170), unit(25)],
+                [left + unit(180), top, unit(170), body],
                 &state,
                 if hit { RED } else { MUTED },
                 1.0,
@@ -336,6 +343,7 @@ pub(crate) fn draw(
     view: PresentationMatch<'_>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
+    show_dispatches: bool,
     fill: &mut Vec<SpriteInstance>,
     text: &mut Vec<SpriteInstance>,
 ) {
@@ -389,8 +397,13 @@ pub(crate) fn draw(
             );
             return;
         }
+        let dispatches = if show_dispatches {
+            panel.dispatches(viewport, view.messages.messages())
+        } else {
+            None
+        };
         if p.nav.enabled && p.triggered.is_none() {
-            panel.field(viewport, view, p);
+            panel.field(viewport, view, p, dispatches);
             panel.radar(platform, renderer, screen, view, settings, p);
         }
         panel.tracker(viewport, p, &duration, cursor);

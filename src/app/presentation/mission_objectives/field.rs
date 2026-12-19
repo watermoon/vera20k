@@ -68,12 +68,19 @@ impl Panel<'_> {
         }
     }
 
-    pub(super) fn field(&mut self, view: BoxPx, game: PresentationMatch<'_>, p: MissionProgress) {
+    pub(super) fn field(
+        &mut self,
+        view: BoxPx,
+        game: PresentationMatch<'_>,
+        p: MissionProgress,
+        dispatches: Option<BoxPx>,
+    ) {
         let zoom = game.input.zoom_level();
         let cam = self.cam;
         let panel =
             crate::app::presentation::mission_layout::tracker_bounds(view, p.support.is_some());
         let mut used = vec![panel];
+        used.extend(dispatches);
         for (id, area) in p.nav.sites.into_iter().enumerate() {
             let Some(area) = area.filter(|_| active(p, id)) else {
                 continue;
