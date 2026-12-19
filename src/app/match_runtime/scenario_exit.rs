@@ -305,6 +305,7 @@ pub struct ScenarioExitCascade {
     verdict: Option<crate::sim::house_state::HouseOutcomeKind>,
     /// When the win/lose card has had its beat and the retail fade may start.
     banner_hold_until_ms: u64,
+    report_pending: bool,
 }
 
 /// How long the verdict stays up before the score page replaces it.
@@ -343,6 +344,7 @@ impl ScenarioExitCascade {
             destination: Some(destination),
             verdict: None,
             banner_hold_until_ms: wall_ms.saturating_add(BANNER_HOLD_MS),
+            report_pending: false,
         }
     }
 
@@ -383,6 +385,21 @@ impl ScenarioExitCascade {
     /// tearing down yet.
     pub fn holding_banner(&self) -> bool {
         self.phase == ScenarioExitPhase::HoldBanner
+    }
+
+    pub fn wait_for_report(&mut self) {
+        self.report_pending = self.holding_banner();
+    }
+
+    pub fn report_pending(&self) -> bool {
+        self.report_pending
+    }
+
+    pub fn confirm_report(&mut self) {
+        if self.report_pending {
+            self.report_pending = false;
+            self.banner_hold_until_ms = 0;
+        }
     }
 
     /// One-shot voice-channel action owned by the route entry. Native abort
@@ -427,7 +444,7 @@ impl ScenarioExitCascade {
             // until the beat is over, so the verdict is readable before the
             // score page takes it away.
             ScenarioExitPhase::HoldBanner => {
-                if wall_ms < self.banner_hold_until_ms {
+                if self.report_pending || wall_ms < self.banner_hold_until_ms {
                     return ScenarioExitTick::default();
                 }
                 log::info!("The verdict beat is over; the retail teardown starts");
@@ -650,6 +667,24 @@ mod tests {
             "the master fade starts after the verdict's beat"
         );
         assert!(!exit.holding_banner());
+        assert!(exit.take_destination().is_none());
+    }
+
+    #[test]
+    fn mission_report_waits_for_a_fresh_confirmation_and_only_resumes_once() {
+        let mut exit = ScenarioExitCascade::start_holding_banner(0, score_destination(), true);
+        exit.wait_for_report();
+        assert!(exit.report_pending());
+        assert!(!exit.tick(120_000, false, false).fade_sound_master);
+        assert!(exit.take_destination().is_none());
+        exit.confirm_report();
+        assert!(!exit.report_pending());
+        assert!(exit.tick(120_001, false, false).fade_sound_master);
+        // The mixer keeps requesting the fade while the master is moving.
+        assert!(!exit.tick(120_002, true, false).finished);
+        exit.confirm_report();
+        assert!(exit.tick(120_003, false, false).finished);
+        assert!(exit.take_destination().is_some());
         assert!(exit.take_destination().is_none());
     }
 

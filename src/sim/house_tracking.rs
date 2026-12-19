@@ -634,8 +634,9 @@ impl HouseTracking {
         self.navy
     }
 
-    /// `HouseClass+0x2F4`.
-    pub(crate) const fn infantry(&self) -> i32 {
+    /// `HouseClass+0x2F4`. Includes garrisons, matching the infantry
+    /// component of trigger event 56 even when the on-map count is zero.
+    pub const fn infantry(&self) -> i32 {
         self.infantry
     }
 

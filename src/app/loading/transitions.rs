@@ -283,6 +283,16 @@ pub(crate) fn install_world_presentation(
         settings.convenience_help(),
     );
     strings.install_world(assets.csf);
+    let progress = match_state.sim_runtime.runtime().and_then(|rt| {
+        crate::app::presentation::mission_progress::MissionProgress::install(
+            &rt.simulation,
+            strings,
+        )
+    });
+    match_state
+        .match_presentation
+        .effects_mut()
+        .mission_progress = progress;
 
     let live = match_state.sim_runtime.runtime().and_then(|runtime| {
         runtime
@@ -813,6 +823,22 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         },
         result.presentation,
     );
+    if !state.match_state.match_diagnostics.is_replay_playback()
+        && !state.match_state.is_watching()
+        && let Some(p) = state
+            .match_state
+            .match_presentation
+            .effects_mut()
+            .mission_progress
+            .as_mut()
+    {
+        p.waiting = true;
+        log::info!(
+            "Mission briefing ready duration={} defenders={}",
+            p.duration,
+            p.defenders
+        );
+    }
     if let Some(rules) = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
             state.frontend.chrome.shell_route(),

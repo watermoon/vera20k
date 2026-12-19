@@ -380,7 +380,18 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
         && crate::app::presentation::outcome_banner::visible_verdict(
             state.match_state.presentation_view(),
         ) == Some(outcome);
-    let hold_banner = state
+    let report = state.match_state.sim_runtime.runtime().and_then(|rt| {
+        rt.simulation.trigger_runtime().mission_report()
+    });
+    let focus = report.map(|(key, coord)| {
+        log::info!(
+            "Mission report {outcome:?} {key} cell=({}, {})",
+            coord[0] / 256,
+            coord[1] / 256
+        );
+        coord
+    });
+    let hold_banner = focus.is_some() || state
         .match_state
         .match_presentation
         .effects_mut()
@@ -478,7 +489,7 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
     // under it, that beat is already spent and the fade may start as soon as
     // the clip ends; a verdict with no clip still gets the full beat from
     // here.
-    let cascade = if custom_banner
+    let mut cascade = if custom_banner
         && let Some(card_at) = crate::app::commander_feedback::verdict_card_shown_at_ms(
             &state.match_state.match_presentation,
         ) {
@@ -488,6 +499,20 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
     } else {
         cascade
     };
+    if let Some(coord) = focus {
+        let (input, world) = state.match_state.camera_mut();
+        crate::app::input::camera::apply_trigger_camera(
+            &state.platform,
+            &state.renderer,
+            state.frontend.chrome.screen(),
+            input,
+            world,
+            &state.settings,
+            coord,
+            None,
+        );
+        cascade.wait_for_report();
+    }
     state.match_state.scenario_exit = Some(cascade);
 }
 
@@ -1576,6 +1601,15 @@ fn after_frame(
     // What the frame sent client modules waits for the next render frame
     // (`ui_modules`); taken first, before a draw captures the frame again.
     if frame_committed {
+        if let Some(progress) = match_state
+            .match_presentation
+            .effects_mut()
+            .mission_progress
+            .as_mut()
+            && let Some(rt) = match_state.sim_runtime.runtime()
+        {
+            progress.refresh(&rt.simulation);
+        }
         let mut view = match_state.presentation_mut();
         crate::app::ui_modules::collect_sim_outbox(&mut view);
     }

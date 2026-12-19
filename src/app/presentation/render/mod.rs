@@ -1607,7 +1607,17 @@ fn upload_to_gpu(
         .match_presentation
         .huds_mut()
         .take_outcome_banner_huds();
+    let report = crate::app::presentation::outcome_banner::report_instances(
+        state.platform,
+        state.renderer,
+        state.frontend.screen,
+        state.match_state.as_view(),
+        state.strings,
+        state.settings,
+        &mut banner_huds,
+    );
     let (mut outcome_shape, mut outcome_text) = match verdict {
+        _ if report.is_some() => Default::default(),
         Some(kind) => crate::app::presentation::outcome_banner::instances(
             state.platform,
             state.renderer,
@@ -1628,8 +1638,8 @@ fn upload_to_gpu(
         .match_presentation
         .huds_mut()
         .return_outcome_banner_huds(banner_huds);
-    let rendered_verdict =
-        verdict.filter(|_| !outcome_shape.is_empty() || !outcome_text.is_empty());
+    let rendered_verdict = verdict
+        .filter(|_| report.is_some() || !outcome_shape.is_empty() || !outcome_text.is_empty());
 
     // A4 in-game tooltip: built before the pool borrow (it reads &AppState);
     // fill (darken texture) + text (GAME.FNT atlas), drawn after the chat
@@ -1652,13 +1662,38 @@ fn upload_to_gpu(
             rules,
             &mut tooltip_hud,
         );
-    if let Some([w, h]) = tooltip_sticky {
+    if let Some((fill, text)) = report {
+        tooltip_fill = fill;
+        tooltip_border.clear();
+        tooltip_text = text;
+    } else if let Some([w, h]) = tooltip_sticky {
         state
             .match_state
             .match_presentation
             .tooltips_mut()
             .record_sticky_size(w, h);
     }
+    if state
+        .match_state
+        .match_presentation
+        .effects()
+        .mission_progress
+        .is_some_and(|p| p.waiting)
+    {
+        tooltip_fill.clear();
+        tooltip_border.clear();
+        tooltip_text.clear();
+    }
+    crate::app::presentation::mission_objectives::draw(
+        state.platform,
+        state.renderer,
+        state.frontend.screen,
+        state.match_state.as_view(),
+        state.strings,
+        state.settings,
+        &mut tooltip_fill,
+        &mut tooltip_text,
+    );
     state
         .match_state
         .match_presentation

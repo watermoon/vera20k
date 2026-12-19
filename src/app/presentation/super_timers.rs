@@ -661,7 +661,16 @@ pub(crate) fn update_super_timers(
             .map_or(0, |power| power.blackout_remaining(frame));
         (house, left)
     });
-    let scenario = sim.session().scenario_timer_view();
+    let scenario = if match_state
+        .match_presentation
+        .effects()
+        .mission_progress
+        .is_some()
+    {
+        None // The objective panel already presents this timer.
+    } else {
+        sim.session().scenario_timer_view()
+    };
     let grouped = settings.grouped_super_timers();
     let local = sim.session().active_player_view_house();
     // Teams are the match's REAL launch teams, kept for the whole game in the

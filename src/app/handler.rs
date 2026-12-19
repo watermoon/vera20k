@@ -4128,6 +4128,97 @@ impl ApplicationHandler for App {
                 paused,
             );
         }
+        if *state.frontend.chrome.screen() == GameScreen::InGame
+            && state.match_state.awaiting_briefing()
+        {
+            let screen = state.frontend.chrome.screen();
+            let start = match &event {
+                WindowEvent::KeyboardInput { event, is_synthetic: false, .. } =>
+                    event.state.is_pressed() && !event.repeat && matches!(event.physical_key,
+                        PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter)),
+                WindowEvent::MouseInput {
+                    button: winit::event::MouseButton::Left,
+                    state: ElementState::Pressed,
+                    ..
+                } => {
+                    let button = crate::app::presentation::mission_progress::Briefing::new(
+                        state.renderer.render_width(screen) as i32,
+                        state.renderer.render_height(screen) as i32,
+                    );
+                    let (x, y) = state.match_state.input.cursor_position();
+                    button.hit(x as i32, y as i32)
+                }
+                WindowEvent::CursorMoved { position, .. } => {
+                    crate::app::state::set_cursor_from_window(
+                        &state.platform,
+                        &state.renderer,
+                        screen,
+                        &mut state.match_state.input,
+                        position.x as f32,
+                        position.y as f32,
+                    );
+                    return;
+                }
+                _ => false,
+            };
+            if start
+                && let Some(progress) = state
+                    .match_state
+                    .match_presentation
+                    .effects_mut()
+                    .mission_progress
+                    .as_mut()
+            {
+                progress.begin();
+                log::info!(
+                    "Mission briefing confirmed at tick {}",
+                    state.match_state.sim_runtime.committed_tick()
+                );
+                state.platform.window.request_redraw();
+            }
+            if matches!(
+                &event,
+                WindowEvent::KeyboardInput { .. }
+                    | WindowEvent::MouseInput { .. }
+                    | WindowEvent::MouseWheel { .. }
+                    | WindowEvent::PinchGesture { .. }
+            ) {
+                return;
+            }
+        }
+        // The report owns this press. Do not pass it to the retry/score screen.
+        if let Some(exit) = state.match_state.scenario_exit.as_mut()
+            && exit.report_pending()
+        {
+            match &event {
+                WindowEvent::KeyboardInput {
+                    event,
+                    is_synthetic: false,
+                    ..
+                } if event.state.is_pressed()
+                    && !event.repeat
+                    && matches!(
+                        event.physical_key,
+                        PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter)
+                    ) =>
+                {
+                    exit.confirm_report();
+                    return;
+                }
+                WindowEvent::MouseInput {
+                    button: winit::event::MouseButton::Left,
+                    state: ElementState::Pressed,
+                    ..
+                } => {
+                    exit.confirm_report();
+                    return;
+                }
+                WindowEvent::KeyboardInput { .. }
+                | WindowEvent::MouseInput { .. }
+                | WindowEvent::MouseWheel { .. } => return,
+                _ => {}
+            }
+        }
         // Keep physical button/modifier releases above alive while the modal
         // load owns input, so a key released here cannot stick after restore.
         if state.persistence.pending_load.is_some() {

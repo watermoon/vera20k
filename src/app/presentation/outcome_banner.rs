@@ -238,6 +238,146 @@ impl BannerHuds {
     }
 }
 
+/// Evidence is captured with the accepted action, not inferred from units that
+/// may have moved by the end of the House wait. The tooltip lanes draw last,
+/// above normal messages and below the cursor, including at non-default zoom.
+pub(crate) fn report_instances(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    view: PresentationMatch<'_>,
+    strings: &Strings,
+    settings: &RetailOptionsProfile,
+    huds: &mut BannerHuds,
+) -> Option<(Vec<SpriteInstance>, Vec<SpriteInstance>)> {
+    use crate::app::presentation::text_hud::rgb;
+    use vera20k_gui::Rect;
+    let kind = view.scenario_exit_verdict()?;
+    let sim = &view.sim_runtime.runtime()?.simulation;
+    let (key, [cx, cy, cz]) = sim.trigger_runtime().mission_report()?;
+    let prefix = key.rsplit_once(':').map_or("", |(ns, _)| ns);
+    let (title, accent) = match kind {
+        HouseOutcomeKind::Victory => ("SUCCESS", [120, 237, 181]),
+        HouseOutcomeKind::Defeat => ("FAILURE", [255, 150, 127]),
+    };
+    let lines = [
+        strings.label(
+            &format!("{prefix}:{title}"),
+            &strings.text(result_view(kind, true).1),
+        ),
+        strings
+            .text(key)
+            .replace("{x}", &(cx / 256).to_string())
+            .replace("{y}", &(cy / 256).to_string()),
+        strings.label(&format!("{prefix}:CONTINUE"), "Enter"),
+    ];
+    let (x, y, w, h) = crate::app::input::camera::tactical_viewport_px(
+        platform,
+        renderer,
+        screen,
+        view.match_presentation.sidebar_layout_spec(),
+        settings,
+    );
+    let bounds = [x as i32, y as i32, w as i32, h as i32];
+    let cam = [view.input.camera_x(), view.input.camera_y()];
+    let zoom = view.input.zoom_level();
+    let (wx, wy) = crate::util::lepton::absolute_leptons_to_screen(cx, cy, cz);
+    let tx = ((wx - cam[0]) * zoom).round() as i32;
+    let ty = ((wy - cam[1]) * zoom).round() as i32;
+    let font = &renderer.bit_font;
+    let fh = font.cell_height().ceil() as i32;
+    // GAME.FNT uses a small cell. Keep the detail legible when the game
+    // surface is downsampled to a desktop window.
+    let widths = lines.each_ref().map(|line| font.text_width(line).max(1) as i32);
+    let width = (widths[1] * 2 + 56)
+        .max(450)
+        .min((bounds[2] - 8).max(40));
+    let scales = [0, 1, 2].map(|i| {
+        [2.5_f32, 2.0, 1.5][i].min((width - 32) as f32 / widths[i] as f32)
+    });
+    let height = 6 * fh + 60;
+    let tracker = view.match_presentation.effects().mission_progress.map(|p| {
+        super::mission_layout::tracker_bounds(bounds, p.support.is_some())
+    });
+    let card = super::mission_layout::place(bounds, [tx, ty], [width, height], tracker);
+    let (left, top) = (card.x, card.y);
+    huds.clear();
+    let hud = &mut huds.text;
+    let mut fill = |x: i32, y: i32, w: i32, h: i32, color| {
+        hud.fill(
+            Rect::new(x, y, w, h),
+            [cam[0] + x as f32, cam[1] + y as f32],
+            [w as f32, h as f32],
+            rgb(color),
+            0.0,
+        );
+    };
+    fill(left + 3, top + 4, width, height, [6, 11, 14]);
+    fill(left, top, width, height, accent);
+    fill(left + 2, top + 2, width - 4, height - 4, [16, 25, 30]);
+    // Keep the middle of the highlighted cell visible.
+    let sign = if card.below { 1 } else { -1 };
+    for dy in 0..=14 {
+        let dx = (14 - dy) * 2;
+        for side in [-1, 1] {
+            fill(tx + side * dx - 1, ty + dy, 3, 2, accent);
+            fill(tx + side * dx - 1, ty - dy, 3, 2, accent);
+        }
+    }
+    let length = if card.below {
+        top - ty
+    } else {
+        ty - top - height
+    }
+    .max(1);
+    for n in 0..=length {
+        let px = tx + (card.arrow_x - tx) * n / length;
+        if n >= 6 {
+            fill(px - 1, ty + sign * n, 3, 2, accent);
+        }
+        if (5..=12).contains(&n) {
+            for side in [-1, 1] {
+                fill(tx + side * (n - 5) - 1, ty + sign * n, 3, 2, accent);
+            }
+        }
+    }
+    let colors = [accent, [255, 249, 238], [194, 206, 211]];
+    let rows = [top + 15, top + 5 * fh / 2 + 26, top + 9 * fh / 2 + 43];
+    for (i, line) in lines.iter().enumerate() {
+        let tw = widths[i];
+        let x = left + (width - tw) / 2;
+        hud.text(
+            Rect::new(x, rows[i], tw, fh),
+            line,
+            [cam[0] + x as f32, cam[1] + rows[i] as f32],
+            rgb(colors[i]),
+            None,
+        );
+    }
+    hud.finish(font);
+    let middle = cam[0] + (left + width / 2) as f32;
+    let glyphs = hud
+        .glyphs()
+        .copied()
+        .map(|mut glyph| {
+            let row = if glyph.position[1] < cam[1] + rows[1] as f32 - 3.0 {
+                0
+            } else if glyph.position[1] < cam[1] + rows[2] as f32 - 3.0 {
+                1
+            } else {
+                2
+            };
+            let scale = scales[row];
+            glyph.position[0] = middle + (glyph.position[0] - middle) * scale;
+            let baseline = cam[1] + rows[row] as f32;
+            glyph.position[1] = baseline + (glyph.position[1] - baseline) * scale;
+            glyph.size = glyph.size.map(|v| v * scale);
+            glyph
+        })
+        .collect();
+    Some((hud.boxes().copied().collect(), glyphs))
+}
+
 pub(crate) fn instances(
     platform: &PlatformState,
     renderer: &RendererState,

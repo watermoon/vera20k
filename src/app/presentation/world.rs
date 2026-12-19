@@ -165,7 +165,11 @@ impl<'a> PresentationMatch<'a> {
     }
 
     pub(crate) fn local_paused(&self) -> bool {
-        self.flags.debug_pause
+        self.match_presentation
+            .effects()
+            .mission_progress
+            .is_some_and(|p| p.waiting)
+            || self.flags.debug_pause
             || local_pause_excluding_debug_pause(
                 self.flags.menu_open,
                 self.match_presentation.effects().narrative_sync().pending(),

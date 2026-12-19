@@ -379,6 +379,7 @@ mod actions;
 mod definitions;
 mod dispatch;
 mod events;
+mod mission_report;
 pub mod lifecycle;
 mod module_events;
 mod module_triggers;
@@ -565,6 +566,11 @@ struct TriggerIndexes {
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct TriggerRuntime {
+    // Presentation-only evidence. Do not feed the camera back into the sim or its hashes.
+    #[serde(skip)]
+    pub(crate) last_player_infantry: Option<(i16, i16)>,
+    #[serde(skip)]
+    mission_report: Option<(String, [i32; 3])>,
     globals_set: BTreeSet<u32>,
     locals_set: BTreeSet<u32>,
     definitions: definitions::Registered,
@@ -672,6 +678,11 @@ impl PartialEq for TriggerRuntime {
 impl Eq for TriggerRuntime {}
 
 impl TriggerRuntime {
+    /// The first accepted, annotated campaign outcome, captured at the trigger edge.
+    pub fn mission_report(&self) -> Option<(&str, [i32; 3])> {
+        self.mission_report.as_ref().map(|(label, coord)| (label.as_str(), *coord))
+    }
+
     /// The empty runtime a presentation copy of the world holds in place of
     /// the triggers (`Simulation::presentation_copy`): only gameplay reads
     /// them. Debug builds panic on a read of it, so a reader of the copy

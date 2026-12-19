@@ -585,6 +585,15 @@ impl Simulation {
             // Infantry destructor517E22 removes its slave node after Team leave
             // and before RemoveTracking517E2E, only under GameState's low byte.
             if infantry && (game_state as u8) != 0 {
+                // RemoveTracking also runs for garrison casualties. Entering a building
+                // only puts the infantryman in limbo and never reaches this destructor.
+                if !self.session.game_mode_nonzero()
+                    && let Some(unit) = self.substrate.entities.get(stable_id)
+                    && Some(unit.owner()) == self.session.current_house()
+                {
+                    self.trigger_runtime.last_player_infantry =
+                        Some((unit.position.rx() as i16, unit.position.ry() as i16));
+                }
                 Self::remove_slave(&self.session, &mut self.substrate, stable_id);
             }
             (foot, infantry)

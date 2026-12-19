@@ -1176,6 +1176,7 @@ pub struct MatchEffectsPresentation {
     scenario_pause: crate::app::match_runtime::scenario_pause::ScenarioPauseClock,
     narrative_sync: crate::app::match_runtime::narrative_sync::NarrativeSync,
     outcome_banner_presentation: OutcomeBannerPresentation,
+    pub mission_progress: Option<crate::app::presentation::mission_progress::MissionProgress>,
 }
 
 impl MatchEffectsPresentation {
@@ -1207,6 +1208,7 @@ impl MatchEffectsPresentation {
             scenario_pause: Default::default(),
             narrative_sync: Default::default(),
             outcome_banner_presentation: Default::default(),
+            mission_progress: None,
         }
     }
 
@@ -1460,6 +1462,7 @@ impl MatchEffectsPresentation {
 
     pub fn reset_outcome_banner_presentation(&mut self) {
         self.outcome_banner_presentation = Default::default();
+        self.mission_progress = None;
     }
 }
 

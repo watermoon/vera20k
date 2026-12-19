@@ -2661,7 +2661,14 @@ impl Simulation {
                     ACTION_END_SCENARIO => PlayerOutcomeRequest::EndScenario,
                     _ => unreachable!("matched native outcome action"),
                 };
-                return request_player_outcome(
+                let player_result = |world: &Simulation| {
+                    world.houses.get(&world.session.current_house()?)?.outcome()
+                };
+                let can_report = matches!(action.kind, 1 | 2)
+                    && !self.session.game_mode_nonzero()
+                    && self.trigger_runtime.mission_report.is_none()
+                    && player_result(self).is_none();
+                let handled = request_player_outcome(
                     &self.substrate.entities,
                     &self.interner,
                     &mut self.session,
@@ -2676,6 +2683,25 @@ impl Simulation {
                     rules,
                     frame_effects,
                 );
+                // Only the accepted result may name the cause. Other triggers can
+                // still run during the House's pre-exit delay.
+                if can_report
+                    && handled
+                    && player_result(self).is_some()
+                    && let [_, _, key, mode, ..] = action.params.as_slice()
+                    && let Some((label, cell)) = super::mission_report::report_target(
+                        key,
+                        mode,
+                        context.input.cell,
+                        self.trigger_runtime.last_player_infantry,
+                    )
+                    && let Some(coord) = cell
+                        .or_else(|| self.session.waypoint_cell(action.waypoint_index? as i32))
+                        .and_then(|cell| self.trigger_cell_coord(cell))
+                {
+                    self.trigger_runtime.mission_report = Some((label.to_owned(), coord));
+                }
+                return handled;
             }
             // RESIDUAL (dormant, no retail map uses action 49 or 50): action 49, Zoom In (`0x006DEEB8`),
             // sets Tactical's zoom factor from Rules, locks input (0x00A8ED9C), hides the cursor,

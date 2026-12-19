@@ -35,6 +35,9 @@ pub mod line_trails;
 pub(crate) mod messages_render;
 pub(crate) mod observer_strip;
 pub mod outcome_banner;
+mod mission_layout;
+pub mod mission_progress;
+pub mod mission_objectives;
 pub mod overlay_index;
 pub mod per_factory_bar;
 #[cfg_attr(
