@@ -1678,7 +1678,7 @@ fn upload_to_gpu(
         .match_presentation
         .effects()
         .mission_progress
-        .is_some_and(|p| p.waiting)
+        .is_some_and(|p| p.paused())
     {
         tooltip_fill.clear();
         tooltip_border.clear();

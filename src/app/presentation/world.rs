@@ -168,7 +168,7 @@ impl<'a> PresentationMatch<'a> {
         self.match_presentation
             .effects()
             .mission_progress
-            .is_some_and(|p| p.waiting)
+            .is_some_and(|p| p.paused())
             || self.flags.debug_pause
             || local_pause_excluding_debug_pause(
                 self.flags.menu_open,

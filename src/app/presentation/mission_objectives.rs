@@ -1,5 +1,9 @@
 //! Opt-in briefing and live objectives for the Wanping timed defence.
 
+use super::mission_navigation::{self as nav, Area, Book, BoxPx, Point};
+mod field;
+mod journal;
+
 use super::mission_progress::{Briefing, Condition, MissionProgress, Support, support};
 use super::world::PresentationMatch;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
@@ -33,6 +37,29 @@ impl MissionProgress {
         let mut p = Self::new(timer as u32, 0);
         p.waiting = false; // Only a fresh map load arms the start button.
         p.refresh(sim);
+        p.nav.enabled = strings.table()?.get("KW:DETAILS").is_some();
+        if p.nav.enabled {
+            // Capture actual CellTags before a one-shot trigger consumes them.
+            p.nav.sites = nav::WAYPOINTS.map(|wp| {
+                let center = session.waypoint_cell(wp)?;
+                let terrain = sim.resolved_terrain()?;
+                let tag = |cell| {
+                    sim.trigger_runtime()
+                        .cell_tag(terrain.native_cell_identity(cell))
+                };
+                let slot = tag(center)?;
+                Some(Area::read(
+                    sim.trigger_cell_coord(center)?,
+                    if wp == 54 { 2 } else { 1 },
+                    |x, y| tag((x, y)) == Some(slot),
+                ))
+            });
+            p.nav.closing = sim
+                .trigger_runtime()
+                .trigger_definition_view("01000007")
+                .and_then(|d| d.events.into_iter().find(|e| e.kind == 13))
+                .and_then(|e| u32::try_from(e.value).ok());
+        }
         Some(p)
     }
 
@@ -57,6 +84,9 @@ impl MissionProgress {
         );
         if status != self.support {
             log::info!("Mission objectives support={status:?}");
+        }
+        if self.nav.enabled && status == Some(Support::Active) && self.support.is_none() {
+            self.nav.tour.start(2);
         }
         self.support = status;
         self.observe(
@@ -182,13 +212,14 @@ impl Panel<'_> {
         );
     }
 
-    fn tracker(&mut self, viewport: [i32; 4], p: MissionProgress, duration: &str) {
+    fn tracker(&mut self, viewport: [i32; 4], p: MissionProgress, duration: &str, cursor: Point) {
         let s = self.strings;
         let [x, y, w, h] = super::mission_layout::tracker_bounds(viewport, p.support.is_some());
         let unit = |v: i32| (v * w / 390).max(1);
         let inset = unit(20);
         let left = x + inset;
         let inner = w - 2 * inset;
+        let bounds = [x, y, w, h];
         self.rect([x, y, w, h], EDGE, 1.0);
         self.rect([x + 2, y + 2, w - 4, h - 4], DARK, 0.97);
         let goal = format!(
@@ -221,12 +252,28 @@ impl Panel<'_> {
         ] {
             let hit = p.triggered == Some(condition);
             let top = y + unit(at);
+            let site = match condition {
+                Condition::Bridge => Some(0),
+                Condition::Gate => Some(1),
+                _ => None,
+            };
+            let label = if p.nav.enabled
+                && let Some(id) = site
+            {
+                let row = nav::target_row(bounds, id);
+                if nav::inside(row, cursor) && !hit {
+                    self.rect(row, [40, 65, 71], 1.);
+                }
+                format!("{}   {}", id + 1, s.text(key))
+            } else {
+                s.text(key)
+            };
             if hit {
                 self.rect([x + 2, top - unit(6), w - 4, unit(38)], [75, 35, 33], 1.0);
             }
             self.line(
                 [left, top, unit(180), unit(25)],
-                &s.text(key),
+                &label,
                 if hit { RED } else { WHITE },
                 0.0,
             );
@@ -244,7 +291,15 @@ impl Panel<'_> {
         }
         if let Some(status) = p.support {
             self.rect([left, y + unit(264), inner, 2], EDGE, 1.0);
-            let label = format!("{}  {}", s.text("KW:SIDE"), s.text("KW:SUPPORT"));
+            let label = if p.nav.enabled {
+                let row = nav::target_row(bounds, 2);
+                if nav::inside(row, cursor) {
+                    self.rect(row, [40, 65, 71], 1.);
+                }
+                format!("3   {}  {}", s.text("KW:SIDE"), s.text("KW:SUPPORT"))
+            } else {
+                format!("{}  {}", s.text("KW:SIDE"), s.text("KW:SUPPORT"))
+            };
             let (key, color) = match status {
                 Support::Active => ("KW:OPEN", GOLD),
                 Support::Done => ("KW:DONE", GREEN),
@@ -261,6 +316,14 @@ impl Panel<'_> {
                 &s.text(key),
                 color,
                 1.0,
+            );
+        }
+        if p.nav.enabled {
+            self.button(
+                nav::details_button(bounds, p.support.is_some()),
+                &s.text("KW:DETAILS"),
+                cursor,
+                false,
             );
         }
     }
@@ -313,6 +376,23 @@ pub(crate) fn draw(
             view.match_presentation.sidebar_layout_spec(),
             settings,
         );
-        panel.tracker([x as i32, y as i32, w as i32, h as i32], p, &duration);
+        let viewport = [x as i32, y as i32, w as i32, h as i32];
+        let (cx, cy) = view.input.cursor_position();
+        let cursor = (cx as i32, cy as i32);
+        if p.nav.details {
+            panel.book(
+                renderer.render_width(screen) as i32,
+                renderer.render_height(screen) as i32,
+                p,
+                &duration,
+                cursor,
+            );
+            return;
+        }
+        if p.nav.enabled && p.triggered.is_none() {
+            panel.field(viewport, view, p);
+            panel.radar(platform, renderer, screen, view, settings, p);
+        }
+        panel.tracker(viewport, p, &duration, cursor);
     }
 }

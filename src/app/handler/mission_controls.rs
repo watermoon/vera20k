@@ -1,0 +1,154 @@
+//! Consume mission UI input before the tactical map can order or select units.
+use super::{AppState, ElementState, GameScreen, KeyCode, MouseButton, PhysicalKey, WindowEvent};
+use crate::app::presentation::{
+    mission_layout,
+    mission_navigation::{self as nav, Action, Book},
+};
+
+pub(super) fn consume(state: &mut AppState, event: &WindowEvent) -> bool {
+    let screen = state.frontend.chrome.screen();
+    let m = &mut state.match_state;
+    if *screen != GameScreen::InGame || m.menus.is_open() {
+        return false;
+    }
+    let Some(p) = m.match_presentation.effects().mission_progress else {
+        return false;
+    };
+    if !p.nav.enabled || p.waiting {
+        return false;
+    }
+    let left = matches!(
+        event,
+        WindowEvent::MouseInput {
+            button: MouseButton::Left,
+            state: ElementState::Pressed,
+            ..
+        }
+    );
+    let release = matches!(
+        event,
+        WindowEvent::MouseInput {
+            button: MouseButton::Left,
+            state: ElementState::Released,
+            ..
+        }
+    );
+    if release && p.nav.capture_release {
+        if let Some(p) = m.match_presentation.effects_mut().mission_progress.as_mut() {
+            p.nav.capture_release = false;
+        }
+        return true;
+    }
+    if matches!(
+        event,
+        WindowEvent::MouseInput {
+            state: ElementState::Pressed,
+            ..
+        } | WindowEvent::MouseWheel { .. }
+            | WindowEvent::PinchGesture { .. }
+            | WindowEvent::Focused(false)
+            | WindowEvent::Resized(_)
+    ) || matches!(event,WindowEvent::KeyboardInput{event:key,..} if key.state.is_pressed())
+    {
+        if let Some(p) = m.match_presentation.effects_mut().mission_progress.as_mut() {
+            p.nav.tour.cancel();
+        }
+    }
+    if let WindowEvent::CursorMoved { position, .. } = event
+        && p.nav.details
+    {
+        crate::app::state::set_cursor_from_window(
+            &state.platform,
+            &state.renderer,
+            screen,
+            &mut m.input,
+            position.x as f32,
+            position.y as f32,
+        );
+        state.platform.window.request_redraw();
+        return true;
+    }
+    let esc = matches!(event,WindowEvent::KeyboardInput{event:key,is_synthetic:false,..}
+        if key.state.is_pressed() && !key.repeat && key.physical_key==PhysicalKey::Code(KeyCode::Escape));
+    let (x, y) = m.input.cursor_position();
+    let point = (x as i32, y as i32);
+    let north = p.support.is_some();
+    let action = if p.nav.details {
+        if esc {
+            Some(Action::Close)
+        } else if left {
+            Book::new(
+                state.renderer.render_width(screen) as i32,
+                state.renderer.render_height(screen) as i32,
+            )
+            .hit(point, north)
+        } else {
+            None
+        }
+    } else if left
+        || matches!(
+            event,
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                ..
+            }
+        )
+    {
+        let (x, y, w, h) = crate::app::input::camera::tactical_viewport_px(
+            &state.platform,
+            &state.renderer,
+            screen,
+            m.match_presentation.sidebar_layout_spec(),
+            &state.settings,
+        );
+        let panel = mission_layout::tracker_bounds([x as i32, y as i32, w as i32, h as i32], north);
+        if !nav::inside(panel, point) {
+            return false;
+        }
+        if !left {
+            return true;
+        }
+        nav::tracker_hit(panel, north, point)
+    } else {
+        return false;
+    };
+    if left && let Some(progress) = m.match_presentation.effects_mut().mission_progress.as_mut() {
+        progress.nav.capture_release = true;
+    }
+    if let Some(action) = action {
+        if let Some(progress) = m.match_presentation.effects_mut().mission_progress.as_mut() {
+            progress.nav.details = action == Action::Details;
+        }
+        log::info!(
+            "Mission journal {action:?} tick={}",
+            m.sim_runtime.committed_tick()
+        );
+        if let Action::Locate(i) = action
+            && p.triggered.is_none()
+            && let Some(site) = p.nav.sites[i]
+        {
+            let (input, world) = m.camera_mut();
+            crate::app::input::camera::apply_trigger_camera(
+                &state.platform,
+                &state.renderer,
+                screen,
+                input,
+                world,
+                &state.settings,
+                site.coord,
+                None,
+            );
+        }
+        state.platform.window.request_redraw();
+        return true;
+    }
+    left || (p.nav.details
+        && matches!(
+            event,
+            WindowEvent::KeyboardInput { .. }
+                | WindowEvent::MouseInput { .. }
+                | WindowEvent::MouseWheel { .. }
+                | WindowEvent::PinchGesture { .. }
+                | WindowEvent::Touch(_)
+        ))
+}

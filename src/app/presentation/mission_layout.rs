@@ -3,7 +3,7 @@
 pub fn tracker_bounds([x, y, w, h]: [i32; 4], support: bool) -> [i32; 4] {
     let width = 390.min(w * 45 / 100).min(h * 60 / 100).max(1);
     let gap = (14 * width / 390).max(1);
-    let rows = if support { 324 } else { 269 };
+    let rows = if support { 377 } else { 321 };
     [x + w - gap - width, y + gap, width, rows * width / 390]
 }
 

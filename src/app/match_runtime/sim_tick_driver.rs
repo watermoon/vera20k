@@ -1610,6 +1610,34 @@ fn after_frame(
         {
             progress.refresh(&rt.simulation);
         }
+        if match_state.sim_runtime.committed_tick() >= 2
+            && !match_state.match_diagnostics.is_replay_playback() && !match_state.is_watching()
+            && let Some(p) = match_state.match_presentation.effects_mut().mission_progress.as_mut()
+            && p.nav.enabled && !p.paused() && p.triggered.is_none()
+            && let Some(action) = p.nav.tour.step(
+                crate::app::match_runtime::frame_pacer::wall_clock_ms(),
+                (match_state.input.camera_x(),match_state.input.camera_y()))
+        {
+            use crate::app::presentation::mission_navigation::Move;
+            match action {
+                Move::Focus(index) => {
+                    if let Some(site) = p.nav.sites[index] {
+                        let (input,world) = match_state.camera_mut();
+                        crate::app::input::camera::apply_trigger_camera(platform, renderer,
+                            frontend.chrome.screen(), input, world, settings, site.coord, None);
+                        let at=(input.camera_x(),input.camera_y());
+                        if let Some(p)=match_state.match_presentation.effects_mut().mission_progress.as_mut() {
+                            p.nav.tour.arrived(at);
+                        }
+                        log::info!("Mission tour site={} camera={at:?}",index+1);
+                    }
+                }
+                Move::Return(position) => {
+                    crate::app::input::camera::set_camera_position(&mut match_state.input,position);
+                    log::info!("Mission tour returned to {position:?}");
+                }
+            }
+        }
         let mut view = match_state.presentation_mut();
         crate::app::ui_modules::collect_sim_outbox(&mut view);
     }

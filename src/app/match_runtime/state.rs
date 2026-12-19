@@ -405,7 +405,7 @@ impl MatchState {
     /// menus: those menus never stop the score clock. Audio still combines
     /// every physical pause through presentation_paused.
     pub(crate) fn elapsed_clock_paused(&self, screen: &crate::ui::game_screen::GameScreen) -> bool {
-        self.awaiting_briefing()
+        self.mission_paused()
             || self.match_presentation.effects().narrative_sync().pending()
             || elapsed_clock_pause_for_screen(
                 screen,
@@ -433,15 +433,15 @@ impl MatchState {
         self.control.debug_pause() || self.local_paused_excluding_debug_pause()
     }
 
-    pub(crate) fn awaiting_briefing(&self) -> bool {
+    fn mission_paused(&self) -> bool {
         self.match_presentation
             .effects()
             .mission_progress
-            .is_some_and(|p| p.waiting)
+            .is_some_and(|p| p.paused())
     }
 
     fn local_paused_excluding_debug_pause(&self) -> bool {
-        self.awaiting_briefing() || local_pause_excluding_debug_pause(
+        self.mission_paused() || local_pause_excluding_debug_pause(
             self.menus.is_open(),
             self.match_presentation.effects().narrative_sync().pending(),
             self.control.spectate_hold(),

@@ -52,6 +52,7 @@ impl Briefing {
 
 #[derive(Debug, Clone, Copy)]
 pub struct MissionProgress {
+    pub nav: super::mission_navigation::Navigation,
     pub waiting: bool,
     pub support: Option<Support>,
     pub duration: u32,
@@ -63,6 +64,7 @@ pub struct MissionProgress {
 impl MissionProgress {
     pub fn new(duration: u32, defenders: u32) -> Self {
         Self {
+            nav: Default::default(),
             waiting: true,
             support: None,
             duration,
@@ -73,7 +75,15 @@ impl MissionProgress {
     }
 
     pub fn begin(&mut self) -> bool {
-        std::mem::take(&mut self.waiting)
+        let fresh = std::mem::take(&mut self.waiting);
+        if fresh && self.nav.enabled {
+            self.nav.tour.start(0);
+        }
+        fresh
+    }
+
+    pub fn paused(&self) -> bool {
+        self.waiting || self.nav.details
     }
 
     pub fn filled(&self, width: i32) -> i32 {

@@ -5,6 +5,7 @@
 
 #[cfg(target_os = "android")]
 mod classic_touch;
+mod mission_controls;
 
 use super::audio_runtime::AppAudioRuntime;
 use super::diagnostics::state::DiagnosticsState;
@@ -4128,8 +4129,11 @@ impl ApplicationHandler for App {
                 paused,
             );
         }
+        if mission_controls::consume(state, &event) {
+            return;
+        }
         if *state.frontend.chrome.screen() == GameScreen::InGame
-            && state.match_state.awaiting_briefing()
+            && state.match_state.match_presentation.effects().mission_progress.is_some_and(|p| p.waiting)
         {
             let screen = state.frontend.chrome.screen();
             let start = match &event {
@@ -4170,6 +4174,7 @@ impl ApplicationHandler for App {
                     .as_mut()
             {
                 progress.begin();
+                progress.nav.capture_release = matches!(&event, WindowEvent::MouseInput { .. });
                 log::info!(
                     "Mission briefing confirmed at tick {}",
                     state.match_state.sim_runtime.committed_tick()
