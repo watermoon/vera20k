@@ -29,6 +29,45 @@ use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::ui::shell::controller::DialogController;
 
+/// Advance the presentation after the map initializes, while its timer is held.
+fn advance_opening(state: &mut AppState, focus_frozen: bool) {
+    let screen = state.frontend.chrome.screen();
+    let m = &mut state.match_state;
+    if *screen != GameScreen::InGame
+        || !m.match_presentation.effects().mission_progress
+            .is_some_and(|p| p.nav.opening_active())
+    {
+        return;
+    }
+    let suspend = focus_frozen || m.menus.is_open() || state.platform.focus.window_hidden();
+    let Some(scene) = m.match_presentation.effects_mut().mission_progress.as_mut()
+        .and_then(|p| p.nav.opening.as_mut())
+    else {
+        return;
+    };
+    if suspend {
+        scene.suspend();
+        return;
+    }
+    let now = super::match_runtime::frame_pacer::wall_clock_ms() as u32;
+    let first = !scene.started();
+    let previous = scene.focus();
+    let coord = scene.step(now);
+    let focus = scene.focus();
+    let done = !scene.running();
+    let (input, world) = m.camera_mut();
+    crate::app::input::camera::apply_trigger_camera(
+        &state.platform, &state.renderer, screen, input, world, &state.settings, coord, None,
+    );
+    if first || previous != focus || done {
+        let camera = (input.camera_x(), input.camera_y());
+        log::info!(
+            "Mission opening focus={focus:?} done={done} camera={camera:?} coord={coord:?} tick={}",
+            m.sim_runtime.committed_tick()
+        );
+    }
+}
+
 fn match_screen_runs_while_hidden(
     screen: &GameScreen,
     campaign_result: bool,
@@ -2282,6 +2321,7 @@ impl App {
         // Exact-step diagnostics already advanced their admitted frame above.
         let focus_frozen =
             crate::app::state::focus_freeze_active(&state.platform, &state.match_state);
+        advance_opening(state, focus_frozen);
         let message_ms = if focus_frozen {
             None
         } else {

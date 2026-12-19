@@ -39,19 +39,35 @@ pub(super) fn consume(state: &mut AppState, event: &WindowEvent) -> bool {
         }
         return true;
     }
-    if matches!(
+    let manual = matches!(
         event,
         WindowEvent::MouseInput {
             state: ElementState::Pressed,
             ..
         } | WindowEvent::MouseWheel { .. }
             | WindowEvent::PinchGesture { .. }
-            | WindowEvent::Focused(false)
-            | WindowEvent::Resized(_)
-    ) || matches!(event,WindowEvent::KeyboardInput{event:key,..} if key.state.is_pressed())
-    {
+            | WindowEvent::PanGesture { .. }
+            | WindowEvent::Touch(_)
+    ) || matches!(event, WindowEvent::KeyboardInput { event: key, is_synthetic: false, .. }
+        if key.state.is_pressed() && !key.repeat);
+    if manual || matches!(event, WindowEvent::Focused(false) | WindowEvent::Resized(_)) {
         if let Some(p) = m.match_presentation.effects_mut().mission_progress.as_mut() {
             p.nav.tour.cancel();
+            if let Some(scene) = p.nav.opening.as_mut().filter(|s| !s.finished()) {
+                if manual {
+                    scene.skip();
+                    log::info!("Mission opening skipped by player");
+                    state.platform.window.request_redraw();
+                    if matches!(event, WindowEvent::KeyboardInput { event: key, .. }
+                        if matches!(key.physical_key, PhysicalKey::Code(
+                            KeyCode::Escape | KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space)))
+                    {
+                        return true;
+                    }
+                } else {
+                    scene.suspend();
+                }
+            }
         }
     }
     if let WindowEvent::CursorMoved { position, .. } = event

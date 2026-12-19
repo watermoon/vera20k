@@ -108,9 +108,122 @@ pub struct Navigation {
     pub sites: [Option<Area>; 3],
     pub closing: Option<u32>,
     pub tour: Tour,
+    pub bridgehead: Option<[i32; 3]>,
+    pub opening: Option<Opening>,
     pub details: bool,
     pub capture_release: bool,
 }
+/// Driven by the client clock after the map's first, uncovering frame.
+#[derive(Debug, Clone, Copy)]
+pub struct Opening {
+    path: [[i32; 3]; 3],
+    ready: bool,
+    last: Option<u32>,
+    elapsed: u32,
+}
+
+impl Opening {
+    const HOLD: u32 = 2000;
+    const GATE: u32 = Self::HOLD + 700;
+    const BACK: u32 = Self::GATE + Self::HOLD;
+    const END: u32 = Self::BACK + 600;
+
+    pub fn started(&self) -> bool {
+        self.last.is_some()
+    }
+
+    pub fn map_ready(&mut self) {
+        self.ready = true;
+    }
+
+    pub fn running(&self) -> bool {
+        self.ready && !self.finished()
+    }
+
+    pub fn finished(&self) -> bool {
+        self.elapsed >= Self::END
+    }
+
+    pub fn skip(&mut self) {
+        self.elapsed = Self::END;
+    }
+
+    pub fn suspend(&mut self) {
+        self.last = None;
+    }
+
+    pub fn focus(&self) -> Option<usize> {
+        if !self.running() {
+            return None;
+        }
+        match self.elapsed {
+            0..Self::HOLD => Some(0),
+            Self::GATE..Self::BACK => Some(1),
+            _ => None,
+        }
+    }
+
+    /// A steady one-second pulse at each stop, synchronized across the HUD.
+    pub fn pulse(&self) -> i32 {
+        let start = if self.elapsed < Self::GATE {
+            0
+        } else {
+            Self::GATE
+        };
+        500 - ((self.elapsed - start) as i32 % 1000 - 500).abs()
+    }
+
+    pub fn step(&mut self, now: u32) -> [i32; 3] {
+        if let Some(last) = self.last.replace(now) {
+            self.elapsed = self
+                .elapsed
+                .saturating_add(now.wrapping_sub(last))
+                .min(Self::END);
+        }
+        if let Some(site) = self.focus() {
+            return self.path[site];
+        }
+        let (from, start, end) = if self.elapsed < Self::GATE {
+            (0, Self::HOLD, Self::GATE)
+        } else {
+            (1, Self::BACK, Self::END)
+        };
+        let t = (self.elapsed - start) as f32 / (end - start) as f32;
+        let eased = t * t * (3. - 2. * t);
+        std::array::from_fn(|i| {
+            let a = self.path[from][i];
+            a + ((self.path[from + 1][i] - a) as f32 * eased).round() as i32
+        })
+    }
+}
+
+impl Navigation {
+    pub fn begin_opening(&mut self) {
+        if let (Some(bridge), Some(gate), Some(home)) =
+            (self.sites[0], self.sites[1], self.bridgehead)
+        {
+            self.opening = Some(Opening {
+                path: [bridge.coord, gate.coord, home],
+                ready: false,
+                last: None,
+                elapsed: 0,
+            });
+        }
+    }
+
+    pub fn opening_active(&self) -> bool {
+        self.opening.as_ref().is_some_and(Opening::running)
+    }
+
+    pub fn focus(&self) -> Option<usize> {
+        self.opening.as_ref().and_then(Opening::focus)
+    }
+
+    pub fn owns_home_jump(&self, tick: u64, coord: [i32; 3]) -> bool {
+        tick <= 1 && self.opening.is_some() && self.bridgehead == Some(coord)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Details,

@@ -644,6 +644,21 @@ pub fn render_game<S>(
     // RadarClass::Draw 653100 runs in the composite and consumes timeGetTime
     // buckets. The frame owner supplies wall time normally, or the map
     // diagnostic's recorded OS input.
+    // KW01 grants FreeRadar at scenario start. Present its online frame
+    // immediately so the paused introduction can point at a live minimap.
+    if state.match_state.match_presentation.effects().mission_progress
+        .is_some_and(|p| p.nav.opening_active())
+        && state.match_state.sim_runtime.presentation()
+            .is_some_and(|rt| rt.simulation.session().free_radar())
+    {
+        let radar = state.match_state.match_presentation.radar_mut();
+        if let Some(anim) = radar.radar_anim_mut()
+            && !anim.is_minimap_visible() && !anim.has_movie()
+        {
+            anim.restore_availability(true);
+            radar.set_has_radar(true);
+        }
+    }
     let housing_settled = state
         .match_state
         .match_presentation

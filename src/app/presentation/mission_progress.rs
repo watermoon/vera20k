@@ -77,13 +77,13 @@ impl MissionProgress {
     pub fn begin(&mut self) -> bool {
         let fresh = std::mem::take(&mut self.waiting);
         if fresh && self.nav.enabled {
-            self.nav.tour.start(0);
+            self.nav.begin_opening();
         }
         fresh
     }
 
     pub fn paused(&self) -> bool {
-        self.waiting || self.nav.details
+        self.waiting || self.nav.details || self.nav.opening_active()
     }
 
     pub fn filled(&self, width: i32) -> i32 {
@@ -100,6 +100,11 @@ impl MissionProgress {
         // Never derive a result from a rounded clock or the set of on-map units.
         if let Some(left) = frames {
             self.remaining = (left.max(0) as u32).div_ceil(15);
+            // Timer initialization and map reveal share KW01's opening trigger.
+            // Before it commits the battlefield is still covered by shroud.
+            if let Some(opening) = self.nav.opening.as_mut() {
+                opening.map_ready();
+            }
         }
         self.triggered = match report {
             Some("KW:HELDWIN") => {
@@ -117,6 +122,119 @@ impl MissionProgress {
 #[cfg(all(test, tests_app_presentation))]
 mod tests {
     use super::*;
+
+    fn briefing() -> MissionProgress {
+        let mut p = MissionProgress::new(900, 20);
+        p.nav.enabled = true;
+        p.nav.bridgehead = Some([48000, 52864, 0]);
+        for (i, x) in [47488, 50560].into_iter().enumerate() {
+            p.nav.sites[i] = Some(super::super::mission_navigation::Area::read(
+                [x, 52864, 0],
+                1,
+                |_, _| true,
+            ));
+        }
+        p
+    }
+
+    #[test]
+    fn opening_holds_both_defences_and_returns_before_time_can_advance() {
+        let mut p = briefing();
+        assert!(p.begin());
+        // The map's initial action reveals the objectives and installs the timer.
+        assert!(!p.paused());
+        assert_eq!(p.nav.focus(), None);
+        p.observe(Some(13500), 20, None);
+        assert!(p.paused());
+        let mut camera = vec![];
+        for t in [0, 1999, 2350, 2700, 4699, 5000, 5299, 5300] {
+            let scene = p.nav.opening.as_mut().unwrap();
+            let coord = scene.step(t);
+            camera.push((coord[0], scene.focus()));
+            assert_eq!(p.paused(), t < 5300);
+            assert_eq!(p.remaining, 900);
+        }
+        assert_eq!(
+            camera,
+            [
+                (47488, Some(0)),
+                (47488, Some(0)),
+                (49024, None),
+                (50560, Some(1)),
+                (50560, Some(1)),
+                (49280, None),
+                (48000, None),
+                (48000, None)
+            ]
+        );
+        assert!(!p.begin());
+        assert!(!p.paused());
+        assert_eq!(p.nav.tour.step(6000, (10., 10.)), None);
+    }
+
+    #[test]
+    fn skipping_at_any_stage_releases_the_clock_and_ignores_only_the_startup_jump() {
+        for t in [0, 500, 2200, 3200, 5050] {
+            let mut p = briefing();
+            p.begin();
+            p.observe(Some(13500), 20, None);
+            let scene = p.nav.opening.as_mut().unwrap();
+            scene.step(0);
+            scene.step(t);
+            scene.skip();
+            assert!(!p.paused());
+            assert_eq!(p.nav.focus(), None);
+            assert!(p.nav.owns_home_jump(1, [48000, 52864, 0]));
+            assert!(!p.nav.owns_home_jump(2, [48000, 52864, 0]));
+            assert!(!p.nav.owns_home_jump(1, [50560, 52864, 0]));
+        }
+    }
+
+    #[test]
+    fn a_skip_before_the_first_commit_is_not_rearmed_by_the_map() {
+        let mut p = briefing();
+        p.begin();
+        p.nav.opening.as_mut().unwrap().skip();
+        p.observe(Some(13500), 20, None);
+        assert!(!p.paused());
+        assert_eq!(p.nav.focus(), None);
+        assert!(p.nav.owns_home_jump(1, [48000, 52864, 0]));
+    }
+
+    #[test]
+    fn restored_or_incomplete_maps_do_not_lock_the_camera() {
+        let mut p = briefing();
+        p.waiting = false;
+        assert!(!p.begin());
+        assert!(!p.paused());
+        assert!(!p.nav.owns_home_jump(1, [48000, 52864, 0]));
+        for missing in 0..3 {
+            let mut p = briefing();
+            if missing == 2 {
+                p.nav.bridgehead = None;
+            } else {
+                p.nav.sites[missing] = None;
+            }
+            assert!(p.begin());
+            assert!(!p.paused());
+        }
+    }
+
+    #[test]
+    fn background_time_and_uptime_wrap_do_not_skip_a_stop() {
+        let mut p = briefing();
+        p.begin();
+        p.observe(Some(13500), 20, None);
+        let scene = p.nav.opening.as_mut().unwrap();
+        scene.step(u32::MAX - 1998);
+        scene.step(0);
+        assert_eq!(scene.focus(), Some(0));
+        scene.suspend();
+        scene.step(8000);
+        assert_eq!(scene.focus(), Some(0));
+        scene.step(8701);
+        assert_eq!(scene.focus(), Some(1));
+    }
 
     #[test]
     fn only_a_fresh_start_needs_confirmation() {

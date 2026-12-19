@@ -40,6 +40,9 @@ impl MissionProgress {
         p.refresh(sim);
         p.nav.enabled = strings.table()?.get("KW:DETAILS").is_some();
         if p.nav.enabled {
+            p.nav.bridgehead = session
+                .waypoint_cell(22)
+                .and_then(|cell| sim.trigger_cell_coord(cell));
             // Capture actual CellTags before a one-shot trigger consumes them.
             p.nav.sites = nav::WAYPOINTS.map(|wp| {
                 let center = session.waypoint_cell(wp)?;
@@ -268,7 +271,10 @@ impl Panel<'_> {
                 && let Some(id) = site
             {
                 let row = nav::target_row(bounds, id);
-                if nav::inside(row, cursor) && !hit {
+                if p.nav.focus() == Some(id) {
+                    self.rect(row, [83, 65, 32], 1.);
+                    self.rect([row[0], row[1], unit(6), row[3]], GOLD, 1.);
+                } else if nav::inside(row, cursor) && !hit {
                     self.rect(row, [40, 65, 71], 1.);
                 }
                 format!("{}   {}", id + 1, s.text(key))
@@ -281,7 +287,13 @@ impl Panel<'_> {
             self.line(
                 [left, top, unit(180), body],
                 &label,
-                if hit { RED } else { WHITE },
+                if hit {
+                    RED
+                } else if site.is_some() && p.nav.focus() == site {
+                    GOLD
+                } else {
+                    WHITE
+                },
                 0.0,
             );
             let state = if hit {

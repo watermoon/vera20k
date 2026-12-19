@@ -4459,6 +4459,14 @@ pub(crate) fn apply_trigger_effects(
                 );
             }
             TriggerEffect::CameraAtCoord { coord, velocity } => {
+                // The preview has already returned to waypoint 22, or the
+                // player took control. Never undo that input on the first tick.
+                if velocity.is_none()
+                    && state.match_state.match_presentation.effects().mission_progress
+                        .is_some_and(|p| p.nav.owns_home_jump(state.match_state.sim_runtime.committed_tick(), *coord))
+                {
+                    continue;
+                }
                 let (input, world) = state.match_state.camera_mut();
                 crate::app::input::camera::apply_trigger_camera(
                     &state.platform,

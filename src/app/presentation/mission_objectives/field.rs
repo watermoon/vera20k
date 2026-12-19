@@ -35,10 +35,10 @@ impl Panel<'_> {
         }
     }
 
-    fn border(&mut self, view: BoxPx, area: Area, zoom: f32, c: Color) {
+    fn border(&mut self, view: BoxPx, area: Area, zoom: f32, c: Color, half_cell: i32) {
         let cam = self.cam;
         let [x, y, z] = area.coord;
-        let corner = |(u, v): Point| pixel(cam, zoom, [x + u * 128, y + v * 128, z]);
+        let corner = |(u, v): Point| pixel(cam, zoom, [x + u * half_cell, y + v * half_cell, z]);
         for (colour, r) in [(DARK, 2), (c, 1)] {
             for (a, b) in area.edges() {
                 self.stroke(view, corner(a), corner(b), colour, r);
@@ -85,11 +85,17 @@ impl Panel<'_> {
             let Some(area) = area.filter(|_| active(p, id)) else {
                 continue;
             };
-            let c = COLOURS[id];
+            let focused = p.nav.focus() == Some(id);
+            let c = if focused { GOLD } else { COLOURS[id] };
             let (x, y) = pixel(cam, zoom, area.coord);
             let reach = (160. * zoom).ceil() as i32;
             if nav::overlap(view, [x - reach, y - reach, 2 * reach, 2 * reach]) {
-                self.border(view, area, zoom, c);
+                self.border(view, area, zoom, c, 128);
+            }
+            if focused {
+                let pulse = p.nav.opening.as_ref().map_or(0, nav::Opening::pulse);
+                // A second, expanding perimeter follows the actual CellTags.
+                self.border(view, area, zoom, GOLD, 142 + pulse / 25);
             }
             if !nav::inside(view, (x, y)) || nav::inside(panel, (x, y)) {
                 let rect = nav::edge_box(view, panel, [x, y], &used);
@@ -112,7 +118,14 @@ impl Panel<'_> {
                 let end = if b < y { y - 10 } else { y + 10 };
                 self.stroke(view, (x, stem), (x, end), DARK, 1);
                 self.stroke(view, (x, stem), (x, end), c, 0);
-                self.rect(rect, DARK, 0.94);
+                if focused {
+                    self.rect([a - 2, b - 2, w + 4, 40], GOLD, 1.);
+                    let tip = (a + w / 2, b - 8);
+                    for dx in [-10, 10] {
+                        self.stroke(view, tip, (tip.0 + dx, tip.1 - 10), GOLD, 2);
+                    }
+                }
+                self.rect(rect, DARK, 0.98);
                 self.rect([a + 3, b + 3, 30, 30], c, 1.);
                 self.line([a + 3, b + 5, 30, 26], NUMBERS[id], DARK, 0.5);
                 self.line([a + 39, b + 5, w - 44, 26], &name, c, 0.5);
@@ -242,15 +255,36 @@ impl Panel<'_> {
                 dot.position[0].round() as i32 + 1,
                 dot.position[1].round() as i32 + 1,
             );
+            let focused = p.nav.focus() == Some(id);
+            let c = if focused { GOLD } else { COLOURS[id] };
+            if focused {
+                let r = 8 + p.nav.opening.as_ref().map_or(0, nav::Opening::pulse) / 60;
+                for sign in [-1, 1] {
+                    self.stroke(
+                        aperture,
+                        (a - r, b + sign * r),
+                        (a + r, b + sign * r),
+                        GOLD,
+                        1,
+                    );
+                    self.stroke(
+                        aperture,
+                        (a + sign * r, b - r),
+                        (a + sign * r, b + r),
+                        GOLD,
+                        1,
+                    );
+                }
+            }
             let (dx, dy) = [(-15, 10), (12, 14), (11, -16)][id];
             let rect = [a + dx - 8, b + dy - 9, 16, 18];
             if fits(aperture, rect) {
-                self.stroke(aperture, (a, b), (a + dx, b + dy), COLOURS[id], 1);
+                self.stroke(aperture, (a, b), (a + dx, b + dy), c, 1);
                 self.rect(rect, DARK, 1.);
-                self.line(rect, NUMBERS[id], COLOURS[id], 0.5);
+                self.line(rect, NUMBERS[id], c, 0.5);
             }
             if fits(aperture, [a - 2, b - 2, 5, 5]) {
-                self.rect([a - 2, b - 2, 5, 5], COLOURS[id], 1.);
+                self.rect([a - 2, b - 2, 5, 5], c, 1.);
             }
         }
     }
