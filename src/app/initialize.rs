@@ -594,7 +594,7 @@ impl App {
         let title = if capture {
             concat!("VERA20K hidden run ", env!("CARGO_PKG_VERSION"))
         } else {
-            super::WINDOW_TITLE
+            super::window_title()
         };
         // On Windows the window opens hidden and is shown, painted black, once
         // winit has sized and placed it (`black_window_background`).

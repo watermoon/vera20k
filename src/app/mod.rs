@@ -207,14 +207,20 @@ mod wayland_decorations;
 pub(crate) use vera20k_app_leaf::app::web_link;
 use vera20k_app_leaf::app::window_icon;
 
-/// Main window title. The single-instance gate finds a running copy's window by
-/// this exact title, so `main` hands the same constant to
-/// `util::single_instance::acquire`.
+/// Default for the desktop engine and missions without a usable manifest.
 pub const WINDOW_TITLE: &str = if crate::rules::PHOBOS_ENABLED {
     "VERA20K [Phobos]"
 } else {
     "VERA20K"
 };
+
+/// Set only by the packaged mission entry point, before acquiring the window gate.
+pub(crate) static MISSION_TITLE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Windows finds a running copy by its exact title. Both callers must agree.
+pub(crate) fn window_title() -> &'static str {
+    MISSION_TITLE.get().map_or(WINDOW_TITLE, String::as_str)
+}
 
 /// Identity stamp shared by the status screen and the telemetry capture. Not a
 /// retail build string.

@@ -19,6 +19,15 @@ fn mission_folder(exe: &Path) -> Result<&Path> {
     Ok(dir)
 }
 
+// Resolve the same mod.ini Name and Version as the mod list before the
+// single-instance check. A broken profile still uses normal startup diagnostics.
+fn mission_title(dir: &Path) -> Option<String> {
+    let config = crate::util::config::GameConfig::load_in(dir, dir).ok()?;
+    let game = crate::app::mods::launch_mod(&config.paths, None).ok()??;
+    let title = game.title.trim();
+    (!title.is_empty() && !title.chars().any(char::is_control)).then(|| title.to_owned())
+}
+
 /// Run the packaged mission in this process. Resolve its folder before any
 /// config read, asset probe or worker startup, even for shortcuts with a
 /// different working directory.
@@ -33,6 +42,9 @@ pub fn run(args: Vec<OsString>) -> Result<i32> {
     if let Some(result) = crate::app::frontend::launch::try_probe(args.iter().cloned()) {
         return result;
     }
+    if let Some(title) = mission_title(dir) {
+        let _ = crate::app::MISSION_TITLE.set(title);
+    }
     let log_path = super::init_logging();
     super::log_banner(log_path.as_deref());
     super::finish(super::run_with_args(false, args))
@@ -42,6 +54,25 @@ pub fn run(args: Vec<OsString>) -> Result<i32> {
 mod tests {
     use super::*;
     use crate::app::frontend::launch::{AppLaunchMode, parse_launch_args};
+
+    #[test]
+    fn mission_title_comes_from_the_packaged_game_not_the_executable_or_map() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        let game = dir.join("Mods").join("Kangwo");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(dir.join("VERA.INI"), "[Paths]\nGameDir=game\nMod=Kangwo\n").unwrap();
+        std::fs::write(
+            game.join("mod.ini"),
+            "[Mod]\nName=八年抗战\nVersion=v0.1.0-dev\n",
+        )
+        .unwrap();
+        assert_eq!(mission_title(dir).as_deref(), Some("八年抗战 v0.1.0-dev"));
+        std::fs::write(game.join("mod.ini"), "[Mod]\nName=Another Game\n").unwrap();
+        assert_eq!(mission_title(dir).as_deref(), Some("Another Game"));
+        std::fs::write(dir.join("VERA.INI"), "[Paths]\nGameDir=game\n").unwrap();
+        assert_eq!(mission_title(dir), None);
+    }
 
     #[test]
     fn double_click_opens_the_mission_instead_of_the_frontend() {

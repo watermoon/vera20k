@@ -266,7 +266,7 @@ fn run_with(
     // VERA-internal exemption, native has no capture mode.
     let _instance_guard = match &launch_mode {
         AppLaunchMode::Interactive(_) | AppLaunchMode::Spawn(_) | AppLaunchMode::Replay(_) => {
-            match crate::util::single_instance::acquire(crate::app::WINDOW_TITLE) {
+            match crate::util::single_instance::acquire(crate::app::window_title()) {
                 crate::util::single_instance::SingleInstance::Acquired(guard) => Some(guard),
                 crate::util::single_instance::SingleInstance::AlreadyRunning => {
                     if matches!(
