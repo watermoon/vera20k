@@ -226,6 +226,7 @@ impl Navigation {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
+    Ready,
     Details,
     Close,
     Locate(usize),
@@ -253,8 +254,23 @@ pub fn details_button([x, y, w, _]: BoxPx, north: bool) -> BoxPx {
         43 * w / 390,
     ]
 }
-pub fn tracker_hit(rect: BoxPx, north: bool, point: Point) -> Option<Action> {
-    if inside(details_button(rect, north), point) {
+pub fn tracker_buttons(rect: BoxPx, north: bool, preparing: bool) -> (BoxPx, Option<BoxPx>) {
+    let [x, y, w, h] = details_button(rect, north);
+    if !preparing {
+        return ([x, y, w, h], None);
+    }
+    let gap = (w / 36).max(2);
+    let left = (w - gap) / 2;
+    let ready = [x + left + gap, y, w - left - gap, h];
+    ([x, y, left, h], Some(ready))
+}
+
+pub fn tracker_hit(rect: BoxPx, north: bool, preparing: bool, point: Point) -> Option<Action> {
+    let (details, ready) = tracker_buttons(rect, north, preparing);
+    if ready.is_some_and(|r| inside(r, point)) {
+        return Some(Action::Ready);
+    }
+    if inside(details, point) {
         return Some(Action::Details);
     }
     (0..if north { 3 } else { 2 })
@@ -375,13 +391,52 @@ mod tests {
     }
 
     #[test]
+    fn ready_and_details_use_disjoint_targets_and_return_to_one_button() {
+        for w in [212, 284, 390] {
+            let bounds = [42, 11, w, 400];
+            for north in [false, true] {
+                let (left, Some(right)) = tracker_buttons(bounds, north, true) else {
+                    panic!()
+                };
+                assert!(!overlap(left, right));
+                assert!(inside(
+                    bounds,
+                    (right[0] + right[2] - 1, right[1] + right[3] - 1)
+                ));
+                assert_eq!(
+                    tracker_hit(bounds, north, true, (left[0], left[1])),
+                    Some(Action::Details)
+                );
+                assert_eq!(
+                    tracker_hit(bounds, north, true, (right[0] - 1, right[1])),
+                    None
+                );
+                for point in [
+                    (right[0], right[1]),
+                    (right[0] + right[2] - 1, right[1] + right[3] - 1),
+                ] {
+                    assert_eq!(tracker_hit(bounds, north, true, point), Some(Action::Ready));
+                    assert_eq!(
+                        tracker_hit(bounds, north, false, point),
+                        Some(Action::Details)
+                    );
+                }
+                assert_eq!(
+                    tracker_hit(bounds, north, true, (right[0] + right[2], right[1])),
+                    None
+                );
+            }
+        }
+    }
+
+    #[test]
     fn tracker_clicks_match_rendered_rows_and_never_reach_hidden_objectives() {
         for w in [212, 284, 390] {
             let bounds = [31, 15, w, 400];
             for open in [false, true] {
                 for id in 0..3 {
                     let row = target_row(bounds, id);
-                    let hit = tracker_hit(bounds, open, (row[0] + 2, row[1] + 2));
+                    let hit = tracker_hit(bounds, open, false, (row[0] + 2, row[1] + 2));
                     if id < 2 || open {
                         assert_eq!(hit, Some(Action::Locate(id)));
                     } else {
@@ -390,11 +445,11 @@ mod tests {
                 }
                 let b = details_button(bounds, open);
                 assert_eq!(
-                    tracker_hit(bounds, open, (b[0], b[1])),
+                    tracker_hit(bounds, open, false, (b[0], b[1])),
                     Some(Action::Details)
                 );
-                assert_eq!(tracker_hit(bounds, open, (b[0] + b[2], b[1])), None);
-                assert_eq!(tracker_hit(bounds, open, (0, 0)), None);
+                assert_eq!(tracker_hit(bounds, open, false, (b[0] + b[2], b[1])), None);
+                assert_eq!(tracker_hit(bounds, open, false, (0, 0)), None);
             }
         }
     }

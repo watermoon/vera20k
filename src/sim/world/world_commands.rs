@@ -1761,7 +1761,9 @@ impl Simulation {
             // Offline game-speed transitions are consumed at master-frame
             // ingress so early authoritative animation work sees the new rate.
             // Reaching the ordinary EventClass-shaped tail must not apply one.
-            Command::SetGameSpeed { .. } => Err(CommandRefusal::Other),
+            Command::SetGameSpeed { .. } | Command::FinishDeployment { .. } => {
+                Err(CommandRefusal::Other)
+            }
             // 0x0D (type 13, `0x004C794B`) stores the setting at the
             // EventClass tail, before any House check; then its House, if
             // any, gets its line (`0x004C7954..0x004C79EF`).

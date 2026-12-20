@@ -2083,13 +2083,19 @@ pub enum Command {
         scope_buildings: Vec<u64>,
         repeat: bool,
     },
+    /// Local campaign only. Pin the phase seen on the button press so a
+    /// duplicate or late order cannot skip another stage. Append for saves.
+    FinishDeployment { after_warning: bool },
 }
 
 impl Command {
     pub fn uses_frame_ingress(&self) -> bool {
         matches!(
             self,
-            Self::Select { .. } | Self::SetGameSpeed { .. } | Self::AssignControlGroup { .. }
+            Self::Select { .. }
+                | Self::SetGameSpeed { .. }
+                | Self::AssignControlGroup { .. }
+                | Self::FinishDeployment { .. }
         )
     }
 
@@ -2136,6 +2142,7 @@ impl Command {
             | Self::SellWallAtCell { .. }
             | Self::ExitMatch
             | Self::SetGameSpeed { .. }
+            | Self::FinishDeployment { .. }
             | Self::PlaceProducedMobile { .. }
             | Self::Scatter { .. }
             | Self::TogglePrimaryFactory { .. }
@@ -2166,6 +2173,7 @@ impl Command {
             Self::Select { .. }
             | Self::AssignControlGroup { .. }
             | Self::SetGameSpeed { .. }
+            | Self::FinishDeployment { .. }
             | Self::MoveFlash { .. }
             | Self::CancelPaidSuperWeapon { .. } => false,
             Self::PlanningRecord { .. }

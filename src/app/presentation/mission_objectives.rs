@@ -39,6 +39,12 @@ impl MissionProgress {
         p.waiting = false; // Only a fresh map load arms the start button.
         p.refresh(sim);
         p.nav.enabled = strings.table()?.get("KW:DETAILS").is_some();
+        if p.nav.enabled && strings.table()?.get("KW:READY").is_some() {
+            p.deployment = sim
+                .trigger_runtime()
+                .deployment_times()
+                .filter(|&(_, attack)| attack < p.duration);
+        }
         if p.nav.enabled {
             p.nav.bridgehead = session
                 .waypoint_cell(22)
@@ -338,12 +344,12 @@ impl Panel<'_> {
             );
         }
         if p.nav.enabled {
-            self.button(
-                nav::details_button(bounds, p.support.is_some()),
-                &s.text("KW:DETAILS"),
-                cursor,
-                false,
-            );
+            let (details, ready) =
+                nav::tracker_buttons(bounds, p.support.is_some(), p.ready_target().is_some());
+            self.button(details, &s.text("KW:DETAILS"), cursor, false);
+            if let Some(rect) = ready {
+                self.button(rect, &s.text("KW:READY"), cursor, true);
+            }
         }
     }
 }

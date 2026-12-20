@@ -1616,6 +1616,16 @@ impl Simulation {
                     && Self::command_uses_frame_ingress(&command.payload, is_network)
             }) {
                 match &command.payload {
+                    Command::FinishDeployment { after_warning } => {
+                        if !is_network
+                            && !self.session.game_mode_nonzero()
+                            && self.session.current_house() == Some(owner)
+                            && self.session.map_name().eq_ignore_ascii_case("KW01.MAP")
+                            && self.interner.resolve(owner) == "NRA29"
+                        {
+                            self.advance_deployment(*after_warning);
+                        }
+                    }
                     Command::SetGameSpeed { speed } => {
                         if self.houses.contains_key(&owner) {
                             let _ = self.session.apply_in_game_speed(*speed);

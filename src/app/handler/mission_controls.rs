@@ -124,7 +124,7 @@ pub(super) fn consume(state: &mut AppState, event: &WindowEvent) -> bool {
         if !left {
             return true;
         }
-        nav::tracker_hit(panel, north, point)
+        nav::tracker_hit(panel, north, p.ready_target().is_some(), point)
     } else {
         return false;
     };
@@ -139,6 +139,21 @@ pub(super) fn consume(state: &mut AppState, event: &WindowEvent) -> bool {
             "Mission journal {action:?} tick={}",
             m.sim_runtime.committed_tick()
         );
+        if action == Action::Ready
+            && let Some(after_warning) = p.ready_target()
+            && m.live_network.is_none()
+            && let Some(owner) =
+                crate::app::input::commands::preferred_local_owner_name(&m.sim_runtime)
+        {
+            let submitted = crate::app::input::commands::try_schedule_command(
+                &mut m.sim_runtime,
+                &m.match_diagnostics,
+                None,
+                &owner,
+                crate::sim::command::Command::FinishDeployment { after_warning },
+            );
+            log::info!("Mission deployment after_warning={after_warning} queued={submitted:?}");
+        }
         if let Action::Locate(i) = action
             && p.triggered.is_none()
             && let Some(site) = p.nav.sites[i]

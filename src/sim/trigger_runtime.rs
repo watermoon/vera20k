@@ -377,6 +377,7 @@ pub struct RuntimeDefinitions {
 
 mod actions;
 mod definitions;
+mod deployment;
 mod dispatch;
 mod events;
 mod mission_report;

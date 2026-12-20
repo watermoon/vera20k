@@ -55,6 +55,7 @@ pub struct MissionProgress {
     pub nav: super::mission_navigation::Navigation,
     pub waiting: bool,
     pub support: Option<Support>,
+    pub deployment: Option<(u32, u32)>,
     pub duration: u32,
     pub remaining: u32,
     pub defenders: u32,
@@ -67,6 +68,7 @@ impl MissionProgress {
             nav: Default::default(),
             waiting: true,
             support: None,
+            deployment: None,
             duration,
             remaining: duration,
             defenders,
@@ -84,6 +86,20 @@ impl MissionProgress {
 
     pub fn paused(&self) -> bool {
         self.waiting || self.nav.details || self.nav.opening_active()
+    }
+
+    /// Pin the stage on press so a delayed input can never skip two stages.
+    pub fn ready_target(&self) -> Option<bool> {
+        let (warning, attack) = self.deployment?;
+        if !self.nav.enabled
+            || self.paused()
+            || self.triggered.is_some()
+            || self.nav.opening.as_ref().is_some_and(|o| !o.finished())
+        {
+            return None;
+        }
+        let elapsed = self.duration.saturating_sub(self.remaining);
+        (elapsed < attack).then_some(elapsed >= warning)
     }
 
     pub fn filled(&self, width: i32) -> i32 {
@@ -135,6 +151,33 @@ mod tests {
             ));
         }
         p
+    }
+
+    #[test]
+    fn ready_is_only_available_during_active_deployment() {
+        let mut p = briefing();
+        p.deployment = Some((132, 150));
+        assert_eq!(p.ready_target(), None);
+        assert!(p.begin());
+        assert_eq!(p.ready_target(), None);
+        p.observe(Some(13500), 20, None);
+        assert_eq!(p.ready_target(), None);
+        p.nav.opening.as_mut().unwrap().skip();
+        assert_eq!(p.ready_target(), Some(false));
+        p.nav.details = true;
+        assert_eq!(p.ready_target(), None);
+        p.nav.details = false;
+        p.observe(Some(768 * 15 + 1), 20, None);
+        assert_eq!(p.ready_target(), Some(false));
+        p.observe(Some(768 * 15), 20, None);
+        assert_eq!(p.ready_target(), Some(true));
+        p.observe(Some(750 * 15 + 1), 20, None);
+        assert_eq!(p.ready_target(), Some(true));
+        p.observe(Some(750 * 15), 20, None);
+        assert_eq!(p.ready_target(), None);
+        p.observe(Some(790 * 15), 0, Some("KW:FALLEN"));
+        assert_eq!(p.ready_target(), None);
+        assert_eq!(MissionProgress::new(900, 20).ready_target(), None);
     }
 
     #[test]
