@@ -29,6 +29,50 @@ use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::ui::shell::controller::DialogController;
 
+/// The simulation is already paused. Drive both pans and the dwell on the
+/// presentation clock, using the same clamped target as manual objective jumps.
+fn advance_mission_visit(state: &mut AppState, focus_frozen: bool) {
+    use crate::app::input::camera::{apply_trigger_camera, set_camera_position};
+    use crate::app::presentation::mission_navigation::Phase;
+
+    let screen = state.frontend.chrome.screen();
+    let m = &mut state.match_state;
+    let Some(mut visit) = m.match_presentation.effects().mission_progress.and_then(|p| p.nav.visit)
+    else {
+        return;
+    };
+    let suspended = *screen != GameScreen::InGame || focus_frozen || m.menus.is_open()
+        || state.platform.focus.window_hidden();
+    if suspended {
+        visit.suspend();
+    } else if let Some(coord) = m.sim_runtime.presentation().and_then(|rt| {
+        let sim = &rt.simulation;
+        sim.trigger_cell_coord(sim.session().waypoint_cell(visit.waypoint)?)
+    }) {
+        let now = super::match_runtime::frame_pacer::wall_clock_ms();
+        let previous = visit.phase;
+        let (input, world) = m.camera_mut();
+        apply_trigger_camera(
+            &state.platform, &state.renderer, screen, input, world, &state.settings, coord, None,
+        );
+        let camera = visit.step(now, (input.camera_x(), input.camera_y()));
+        set_camera_position(input, camera);
+        if previous != visit.phase {
+            log::info!(
+                "Mission visit waypoint={} phase={:?} camera={camera:?} tick={} ms={now}",
+                visit.waypoint, visit.phase, m.sim_runtime.committed_tick()
+            );
+        }
+    } else {
+        // A modified map may omit an optional waypoint. Never hold the game there.
+        set_camera_position(&mut m.input, visit.home);
+        visit.phase = Phase::Done;
+    }
+    if let Some(p) = m.match_presentation.effects_mut().mission_progress.as_mut() {
+        p.nav.visit = visit.continuation();
+    }
+}
+
 /// Advance the presentation after the map initializes, while its timer is held.
 fn advance_opening(state: &mut AppState, focus_frozen: bool) {
     let screen = state.frontend.chrome.screen();
@@ -2328,6 +2372,7 @@ impl App {
         let focus_frozen =
             crate::app::state::focus_freeze_active(&state.platform, &state.match_state);
         advance_opening(state, focus_frozen);
+        advance_mission_visit(state, focus_frozen);
         let message_ms = if focus_frozen {
             None
         } else {

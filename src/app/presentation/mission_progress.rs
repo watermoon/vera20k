@@ -85,7 +85,38 @@ impl MissionProgress {
     }
 
     pub fn paused(&self) -> bool {
-        self.waiting || self.nav.details || self.nav.opening_active()
+        self.waiting || self.nav.details || self.nav.opening_active() || self.nav.visit.is_some()
+    }
+
+    /// Opt in by the delivered scenario message, never by translated text,
+    /// a rounded clock, or a snapshot of objectives restored from a save.
+    pub fn visit_report(&mut self, key: &str, home: (f32, f32)) -> bool {
+        if !self.nav.enabled || self.triggered.is_some() {
+            return false;
+        }
+        let waypoint = match key {
+            "KW:EAST" => 65, // Shagang approach, not the closed gate
+            "KW:BANK" => 63,
+            "KW:WEST" => 23,
+            "KW:RAIL" | "KW:HELD" | "KW:RAILEND" => 54,
+            "KW:WAVE61" => 61,
+            "KW:WAVE62" => 62,
+            "KW:WAVE65" => 65,
+            "KW:LAST" => 64,
+            _ => return false,
+        };
+        if let Some(visit) = self.nav.visit.as_mut() {
+            if visit.waypoint == waypoint || visit.next.is_some() {
+                return false;
+            }
+            visit.next = Some(waypoint);
+            return true;
+        }
+        if self.paused() {
+            return false;
+        }
+        self.nav.visit = Some(super::mission_navigation::Visit::new(waypoint, home));
+        true
     }
 
     /// Pin the stage on press so a delayed input can never skip two stages.
@@ -132,6 +163,9 @@ impl MissionProgress {
             Some("KW:FALLEN") => Some(Condition::Fallen),
             _ => None,
         };
+        if self.triggered.is_some() {
+            self.nav.visit = None;
+        }
     }
 }
 
@@ -151,6 +185,61 @@ mod tests {
             ));
         }
         p
+    }
+
+    #[test]
+    fn reports_pause_once_without_losing_the_home_or_advancing_deployment() {
+        let mut p = briefing();
+        p.waiting = false;
+        p.deployment = Some((132, 150));
+        p.observe(Some(768 * 15), 20, None);
+        for (label, waypoint) in [
+            ("KW:EAST", 65), ("KW:BANK", 63), ("KW:WEST", 23),
+            ("KW:RAIL", 54), ("KW:LAST", 64), ("KW:HELD", 54),
+            ("KW:RAILEND", 54), ("KW:WAVE61", 61), ("KW:WAVE62", 62), ("KW:WAVE65", 65),
+        ] {
+            let home = (9.5, 21.25);
+            assert!(p.visit_report(label, home));
+            assert!(p.paused());
+            assert_eq!(p.ready_target(), None);
+            assert!(!p.visit_report(label, (0., 0.)));
+            assert_eq!(p.nav.visit.unwrap().home, home);
+            assert_eq!(p.nav.visit.unwrap().waypoint, waypoint);
+            assert_eq!(p.remaining, 768);
+            p.nav.visit = None;
+            assert_eq!(p.ready_target(), Some(true));
+        }
+        for key in ["KW:START", "KW:POST", "KW:ORDERS", "KW:HELDWIN", ""] {
+            assert!(!p.visit_report(key, (1., 2.)));
+        }
+        assert!(p.visit_report("KW:WEST", (2., 4.)));
+        p.observe(None, 17, Some("KW:GATE"));
+        assert!(p.nav.visit.is_none());
+        assert!(!p.visit_report("KW:EAST", (0., 0.)));
+        assert_eq!(p.triggered, Some(Condition::Gate));
+    }
+
+    #[test]
+    fn simultaneous_support_and_attack_do_not_lose_a_stop_or_the_original_view() {
+        let mut p = briefing();
+        let home = (-230.5, 514.25);
+        assert!(!p.visit_report("KW:RAIL", home));
+        p.waiting = false;
+        assert!(!p.visit_report("KW:WAVE99", home));
+        assert!(p.visit_report("KW:HELD", home));
+        assert!(p.visit_report("KW:WAVE61", (0., 0.)));
+        let mut visit = p.nav.visit.unwrap();
+        assert_eq!(visit.waypoint, 54);
+        for t in [0, 650, 2650, 3300] {
+            visit.step(t, (12., 40.));
+        }
+        p.nav.visit = visit.continuation();
+        assert!(p.paused());
+        let second = p.nav.visit.unwrap();
+        assert_eq!(second.home, home);
+        assert_eq!(second.waypoint, 61);
+        p.observe(None, 0, Some("KW:FALLEN"));
+        assert!(!p.paused());
     }
 
     #[test]
@@ -212,7 +301,7 @@ mod tests {
         );
         assert!(!p.begin());
         assert!(!p.paused());
-        assert_eq!(p.nav.tour.step(6000, (10., 10.)), None);
+        assert!(p.nav.visit.is_none());
     }
 
     #[test]

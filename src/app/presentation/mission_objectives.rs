@@ -95,9 +95,6 @@ impl MissionProgress {
         if status != self.support {
             log::info!("Mission objectives support={status:?}");
         }
-        if self.nav.enabled && status == Some(Support::Active) && self.support.is_none() {
-            self.nav.tour.start(2);
-        }
         self.support = status;
         self.observe(
             sim.session().scenario_timer_view().map(|(left, _)| left),

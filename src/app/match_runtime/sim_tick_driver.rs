@@ -1610,34 +1610,6 @@ fn after_frame(
         {
             progress.refresh(&rt.simulation);
         }
-        if match_state.sim_runtime.committed_tick() >= 2
-            && !match_state.match_diagnostics.is_replay_playback() && !match_state.is_watching()
-            && let Some(p) = match_state.match_presentation.effects_mut().mission_progress.as_mut()
-            && p.nav.enabled && !p.paused() && p.triggered.is_none()
-            && let Some(action) = p.nav.tour.step(
-                crate::app::match_runtime::frame_pacer::wall_clock_ms(),
-                (match_state.input.camera_x(),match_state.input.camera_y()))
-        {
-            use crate::app::presentation::mission_navigation::Move;
-            match action {
-                Move::Focus(index) => {
-                    if let Some(site) = p.nav.sites[index] {
-                        let (input,world) = match_state.camera_mut();
-                        crate::app::input::camera::apply_trigger_camera(platform, renderer,
-                            frontend.chrome.screen(), input, world, settings, site.coord, None);
-                        let at=(input.camera_x(),input.camera_y());
-                        if let Some(p)=match_state.match_presentation.effects_mut().mission_progress.as_mut() {
-                            p.nav.tour.arrived(at);
-                        }
-                        log::info!("Mission tour site={} camera={at:?}",index+1);
-                    }
-                }
-                Move::Return(position) => {
-                    crate::app::input::camera::set_camera_position(&mut match_state.input,position);
-                    log::info!("Mission tour returned to {position:?}");
-                }
-            }
-        }
         let mut view = match_state.presentation_mut();
         crate::app::ui_modules::collect_sim_outbox(&mut view);
     }
@@ -4526,6 +4498,24 @@ pub(crate) fn apply_trigger_effects(
                 }
             }
             TriggerEffect::LocalizedMessage { csf_label } => {
+                let m = &mut state.match_state;
+                let home = (m.input.camera_x(), m.input.camera_y());
+                if !m.match_diagnostics.is_replay_playback()
+                    && !m.is_watching()
+                    && let Some(p) = m.match_presentation.effects_mut().mission_progress.as_mut()
+                    && p.visit_report(csf_label, home)
+                {
+                    // A wheel gesture or drag begun before the alert must not
+                    // move the camera or submit a map order at the destination.
+                    m.input.set_zoom_immediate(m.input.zoom_level());
+                    m.input.cancel_tactical_drag();
+                    m.input.tactical_mouse_mut().reset_on_focus_loss();
+                    log::info!(
+                        "Mission visit report={csf_label} home={home:?} tick={} ms={}",
+                        m.sim_runtime.committed_tick(),
+                        crate::app::match_runtime::frame_pacer::wall_clock_ms()
+                    );
+                }
                 let mut sounds = UiSounds::default();
                 let mut ctx = state.match_state.message_ctx_match_rules(
                     &state.platform,

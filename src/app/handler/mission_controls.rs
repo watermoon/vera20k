@@ -39,6 +39,30 @@ pub(super) fn consume(state: &mut AppState, event: &WindowEvent) -> bool {
         }
         return true;
     }
+    if p.nav.visit.is_some() {
+        // The camera is temporarily showing another part of the map. Never
+        // turn a click there into a command, a selection or another jump.
+        match event {
+            WindowEvent::Focused(false) | WindowEvent::Resized(_) => {
+                if let Some(visit) = m.match_presentation.effects_mut().mission_progress.as_mut()
+                    .and_then(|p| p.nav.visit.as_mut())
+                {
+                    visit.suspend();
+                }
+                return false;
+            }
+            WindowEvent::MouseInput { .. } => {
+                if left && let Some(p) = m.match_presentation.effects_mut().mission_progress.as_mut() {
+                    p.nav.capture_release = true;
+                }
+                return true;
+            }
+            WindowEvent::KeyboardInput { .. } | WindowEvent::MouseWheel { .. }
+            | WindowEvent::PinchGesture { .. } | WindowEvent::PanGesture { .. }
+            | WindowEvent::Touch(_) => return true,
+            _ => {}
+        }
+    }
     let manual = matches!(
         event,
         WindowEvent::MouseInput {
@@ -52,7 +76,6 @@ pub(super) fn consume(state: &mut AppState, event: &WindowEvent) -> bool {
         if key.state.is_pressed() && !key.repeat);
     if manual || matches!(event, WindowEvent::Focused(false) | WindowEvent::Resized(_)) {
         if let Some(p) = m.match_presentation.effects_mut().mission_progress.as_mut() {
-            p.nav.tour.cancel();
             if let Some(scene) = p.nav.opening.as_mut().filter(|s| !s.finished()) {
                 if manual {
                     scene.skip();
@@ -71,7 +94,7 @@ pub(super) fn consume(state: &mut AppState, event: &WindowEvent) -> bool {
         }
     }
     if let WindowEvent::CursorMoved { position, .. } = event
-        && p.nav.details
+        && (p.nav.details || p.nav.visit.is_some())
     {
         crate::app::state::set_cursor_from_window(
             &state.platform,

@@ -3,50 +3,72 @@ pub type BoxPx = [i32; 4];
 pub type Point = (i32, i32);
 pub const WAYPOINTS: [i32; 3] = [64, 23, 54];
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Move {
-    Focus(usize),
-    Return((f32, f32)),
+/// One presentation-only round trip. No simulation tick is needed to advance it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Outbound,
+    Hold,
+    Return,
+    Done,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Tour {
-    next: Option<usize>,
-    home: Option<(f32, f32)>,
-    last: Option<(f32, f32)>,
-    until: u64,
+#[derive(Clone, Copy, Debug)]
+pub struct Visit {
+    pub waypoint: i32,
+    pub home: (f32, f32),
+    pub phase: Phase,
+    // One timed event and one cell-entry support change can share a frame.
+    pub next: Option<i32>,
+    last: Option<u64>,
+    elapsed: u64,
 }
-impl Tour {
-    pub fn start(&mut self, id: usize) {
-        *self = Self {
-            next: Some(id),
-            ..Self::default()
+
+impl Visit {
+    const TRAVEL: u64 = 650;
+    const HOLD: u64 = 2000;
+
+    pub fn new(waypoint: i32, home: (f32, f32)) -> Self {
+        Self {
+            waypoint,
+            home,
+            phase: Phase::Outbound,
+            next: None,
+            last: None,
+            elapsed: 0,
+        }
+    }
+
+    pub fn suspend(&mut self) {
+        self.last = None;
+    }
+
+    pub fn continuation(self) -> Option<Self> {
+        if self.phase == Phase::Done {
+            self.next.map(|waypoint| Self::new(waypoint, self.home))
+        } else {
+            Some(self)
+        }
+    }
+
+    pub fn step(&mut self, now: u64, target: (f32, f32)) -> (f32, f32) {
+        if let Some(last) = self.last.replace(now) {
+            self.elapsed = self.elapsed.saturating_add(now.saturating_sub(last));
+        }
+        let (from, to, duration, next) = match self.phase {
+            Phase::Outbound => (self.home, target, Self::TRAVEL, Phase::Hold),
+            Phase::Hold => (target, target, Self::HOLD, Phase::Return),
+            Phase::Return => (target, self.home, Self::TRAVEL, Phase::Done),
+            Phase::Done => return self.home,
         };
-    }
-    pub fn cancel(&mut self) {
-        *self = Self::default();
-    }
-    pub fn arrived(&mut self, position: (f32, f32)) {
-        self.last = Some(position);
-    }
-    pub fn step(&mut self, now: u64, position: (f32, f32)) -> Option<Move> {
-        if let Some((x, y)) = self.last
-            && ((x - position.0).abs() > 0.5 || (y - position.1).abs() > 0.5)
-        {
-            self.cancel();
+        if self.elapsed >= duration {
+            // Start the next interval on this draw, never before arrival.
+            self.phase = next;
+            self.elapsed = 0;
+            return to;
         }
-        if now < self.until {
-            return None;
-        }
-        if let Some(id) = self.next {
-            self.home.get_or_insert(position);
-            self.next = (id == 0).then_some(1);
-            self.until = now.saturating_add(2000);
-            return Some(Move::Focus(id));
-        }
-        let home = self.home?;
-        self.cancel();
-        Some(Move::Return(home))
+        let t = self.elapsed as f32 / duration as f32;
+        let k = t * t * (3. - 2. * t);
+        (from.0 + (to.0 - from.0) * k, from.1 + (to.1 - from.1) * k)
     }
 }
 
@@ -107,7 +129,7 @@ pub struct Navigation {
     pub enabled: bool,
     pub sites: [Option<Area>; 3],
     pub closing: Option<u32>,
-    pub tour: Tour,
+    pub visit: Option<Visit>,
     pub bridgehead: Option<[i32; 3]>,
     pub opening: Option<Opening>,
     pub details: bool,
@@ -351,29 +373,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn two_second_tour_returns_once_and_can_be_interrupted() {
-        let mut tour = Tour::default();
-        let home = (13.0, 9.0);
-        tour.start(0);
-        assert_eq!(tour.step(800, home), Some(Move::Focus(0)));
-        tour.arrived((120., 44.));
-        assert_eq!(tour.step(2799, (120., 44.)), None);
-        assert_eq!(tour.step(2800, (120., 44.)), Some(Move::Focus(1)));
-        tour.arrived((400., 90.));
-        assert_eq!(tour.step(4800, (400., 90.)), Some(Move::Return(home)));
-        assert_eq!(tour.step(6100, home), None);
-        tour.start(2);
-        assert_eq!(tour.step(8100, home), Some(Move::Focus(2)));
-        tour.arrived((601., 5.));
-        assert_eq!(tour.step(10100, (601., 5.)), Some(Move::Return(home)));
-        tour.start(2);
-        tour.step(12000, home);
-        tour.arrived((603., 5.));
-        assert_eq!(tour.step(12100, (600., 5.)), None);
-        assert_eq!(tour.step(15500, (603., 5.)), None);
-        tour.start(0);
-        tour.cancel();
-        assert_eq!(tour.step(18000, home), None);
+    fn visit_holds_two_full_seconds_after_arrival_then_restores_the_exact_view() {
+        let home = (13.25, -4.5);
+        let target = (305.75, 399.5);
+        let mut visit = Visit::new(65, home);
+        assert_eq!(visit.step(100, target), home);
+        assert_eq!(visit.step(425, target), (159.5, 197.5));
+        // A late draw must not count any travel time as time spent on site.
+        assert_eq!(visit.step(1100, target), target);
+        assert_eq!(visit.phase, Phase::Hold);
+        assert_eq!(visit.step(3099, target), target);
+        assert_eq!(visit.phase, Phase::Hold);
+        assert_eq!(visit.step(3100, target), target);
+        assert_eq!(visit.phase, Phase::Return);
+        assert_eq!(visit.step(3425, target), (159.5, 197.5));
+        assert_eq!(visit.step(3750, target), home);
+        assert_eq!(visit.phase, Phase::Done);
+    }
+
+    #[test]
+    fn visit_does_not_spend_its_hold_in_the_background_or_skip_a_nearby_site() {
+        let at = (0.5, 10.);
+        let mut visit = Visit::new(54, at);
+        visit.step(0, at);
+        visit.step(650, at);
+        visit.step(900, at);
+        visit.suspend();
+        visit.step(90000, at);
+        visit.step(91749, at);
+        assert_eq!(visit.phase, Phase::Hold);
+        visit.step(91750, at);
+        assert_eq!(visit.phase, Phase::Return);
+        assert_eq!(visit.step(92400, at), at);
+        assert_eq!(visit.phase, Phase::Done);
     }
 
     #[test]

@@ -138,7 +138,7 @@ fn approach_arrow(
 
 impl Panel<'_> {
     fn incoming(&self, p: MissionProgress) -> Option<(i32, i32)> {
-        if p.triggered.is_some() || p.paused() {
+        if p.triggered.is_some() || (p.paused() && p.nav.visit.is_none()) {
             return None;
         }
         warning(
