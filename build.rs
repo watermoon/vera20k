@@ -24,6 +24,7 @@ fn main() {
         // Only the game needs the larger startup stack. Leave resource tools,
         // tests, libraries and non-Windows targets at their existing defaults.
         println!("cargo::rustc-link-arg-bin=vera20k={argument}");
+        println!("cargo::rustc-link-arg-bin=vera20k-mission={argument}");
     }
     if target_os == "windows" {
         embed_windows_resources();

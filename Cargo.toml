@@ -134,6 +134,11 @@ license = "GPL-3.0-only"
 name = "vera20k"
 path = "src/main.rs"
 
+# Direct game entry for a packaged mission, alongside its profile and spawn.ini.
+[[bin]]
+name = "vera20k-mission"
+path = "src/bin/mission.rs"
+
 # Headless, JSON-emitting asset browser for automated callers.
 [[bin]]
 name = "asset"

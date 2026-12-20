@@ -19,6 +19,9 @@ use winit::event_loop::EventLoop;
 
 use crate::app::frontend::launch::{AppLaunchMode, parse_launch_args};
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "horizon")))]
+pub mod mission;
+
 /// Open the file logger, fall back to stderr, and install the panic hook.
 ///
 /// Returns the log file path when a file logger opened. A platform without a
