@@ -10,6 +10,17 @@ const TITLES: [&str; 3] = ["KW:SITE1", "KW:SITE2", "KW:SITE3"];
 fn fits(view: BoxPx, b: BoxPx) -> bool {
     nav::inside(view, (b[0], b[1])) && nav::inside(view, (b[0] + b[2] - 1, b[1] + b[3] - 1))
 }
+fn site_clearance(id: usize, zoom: f32) -> i32 {
+    // The tower spans the road. Leave the west gate's high ridge
+    // visible at every scale, including during the opening sweep.
+    let height = match id {
+        1 => 112.,
+        2 => 75.,
+        _ => 45.,
+    };
+    (height * zoom).round() as i32
+}
+
 fn active(p: MissionProgress, id: usize) -> bool {
     id < 2 || p.support == Some(Support::Active)
 }
@@ -19,6 +30,12 @@ fn pixel(cam: [f32; 2], zoom: f32, [x, y, z]: [i32; 3]) -> Point {
         ((u - cam[0]) * zoom).round() as i32,
         ((v - cam[1]) * zoom).round() as i32,
     )
+}
+
+fn tower_bounds((x, y): Point, zoom: f32) -> BoxPx {
+    let half = (75. * zoom).ceil() as i32;
+    let up = (102. * zoom).ceil() as i32;
+    [x - half, y - up, 2 * half, up + (36. * zoom).ceil() as i32]
 }
 
 // Prefer the exact point. Move a name by a few line heights before hiding it.
@@ -220,7 +237,7 @@ impl Panel<'_> {
             }
             let name = self.strings.text(TITLES[id]);
             let w = 46 + name.chars().count() as i32 * 24;
-            let top = y - ((if id == 2 { 75. } else { 45. }) * zoom).round() as i32 - 49;
+            let top = y - site_clearance(id, zoom) - 49;
             let tx = (x - w / 2).clamp(view[0] + 2, (view[0] + view[2] - w - 2).max(view[0] + 2));
             let offsets = [top, y + 38, top - 44, y + 82];
             if let Some(rect) = offsets
@@ -230,7 +247,13 @@ impl Panel<'_> {
             {
                 let [a, b, _, _] = rect;
                 let stem = if b < y { b + 36 } else { b };
-                let end = if b < y { y - 10 } else { y + 10 };
+                let end = if b >= y {
+                    y + 10
+                } else if id == 1 {
+                    y - (84. * zoom).round() as i32
+                } else {
+                    y - 10
+                };
                 self.stroke(view, (x, stem), (x, end), DARK, 1);
                 self.stroke(view, (x, stem), (x, end), c, 0);
                 if focused {
@@ -338,6 +361,9 @@ impl Panel<'_> {
             let point = pixel(cam, zoom, coord);
             if !nav::inside(view, point) || (!major && zoom < 0.57) {
                 return;
+            }
+            if key == "KW:PLACE26" {
+                used.push(tower_bounds(point, zoom));
             }
             let label = self.strings.text(key);
             let size = ((if major { 27. } else { 22. }) * zoom.clamp(0.8, 1.3)).round() as i32;
@@ -512,6 +538,26 @@ impl Panel<'_> {
 #[cfg(all(test, tests_app_presentation))]
 mod map_label_tests {
     use super::*;
+
+    #[test]
+    fn west_gate_title_clears_the_tower_at_every_zoom() {
+        for zoom in [0.5_f32, 0.75, 1.0, 1.5, 2.0] {
+            assert!(site_clearance(1, zoom) >= (105. * zoom).ceil() as i32);
+            assert_eq!(site_clearance(0, zoom), (45. * zoom).round() as i32);
+            assert_eq!(site_clearance(2, zoom), (75. * zoom).round() as i32);
+        }
+    }
+
+    #[test]
+    fn east_gate_name_leaves_the_closed_doors_visible() {
+        let view = [0, 0, 1100, 750];
+        for zoom in [0.7, 1., 1.5, 2.] {
+            let point = (553, 430);
+            let tower = tower_bounds(point, zoom);
+            let label = place_rect(view, &[tower], point, 116, 31).unwrap();
+            assert!(!nav::overlap(tower, label));
+        }
+    }
 
     #[test]
     fn keep_type_inside_map_and_clear_of_the_objective_and_dispatch() {
