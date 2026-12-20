@@ -1,4 +1,5 @@
 //! Project terrain names and the actual tagged cell edges, without changing visibility.
+mod signals;
 use super::*;
 use crate::app::presentation::{sidebar_render, sidebar_surface};
 use crate::util::lepton::absolute_leptons_to_screen;
@@ -22,7 +23,7 @@ fn site_clearance(id: usize, zoom: f32) -> i32 {
 }
 
 fn active(p: MissionProgress, id: usize) -> bool {
-    id < 2 || p.support == Some(Support::Active)
+    id < 2 || p.support == Some(Support::Active) || p.nav.focus() == Some(id)
 }
 fn pixel(cam: [f32; 2], zoom: f32, [x, y, z]: [i32; 3]) -> Point {
     let (u, v) = absolute_leptons_to_screen(x, y, z);
@@ -167,19 +168,8 @@ impl Panel<'_> {
         }
     }
 
-    fn border(&mut self, view: BoxPx, area: Area, zoom: f32, c: Color, half_cell: i32) {
-        let cam = self.cam;
-        let [x, y, z] = area.coord;
-        let corner = |(u, v): Point| pixel(cam, zoom, [x + u * half_cell, y + v * half_cell, z]);
-        for (colour, r) in [(DARK, 2), (c, 1)] {
-            for (a, b) in area.edges() {
-                self.stroke(view, corner(a), corner(b), colour, r);
-            }
-        }
-    }
-
-    fn edge_arrow(&mut self, view: BoxPx, rect: BoxPx, target: Point, id: usize) {
-        let c = COLOURS[id];
+    fn edge_arrow(&mut self, view: BoxPx, rect: BoxPx, target: Point, id: Option<usize>) {
+        let c = id.map_or([255, 109, 65], |i| COLOURS[i]);
         let [l, t, w, h] = rect;
         let (x, y) = (l + w / 2, t + h / 2);
         let dx = (target.0 - x) as f32;
@@ -192,7 +182,7 @@ impl Panel<'_> {
             )
         };
         self.rect([x - 12, y - 12, 24, 24], DARK, 0.96);
-        self.line([x - 11, y - 11, 22, 22], NUMBERS[id], c, 0.5);
+        self.line([x - 11, y - 11, 22, 22], id.map_or("!", |i| NUMBERS[i]), c, 0.5);
         for (colour, r) in [(DARK, 3), (c, 2)] {
             for side in [-1., 1.] {
                 self.stroke(view, local(21., 0.), local(14., 9. * side), colour, r);
@@ -206,6 +196,7 @@ impl Panel<'_> {
         game: PresentationMatch<'_>,
         p: MissionProgress,
         dispatches: Option<BoxPx>,
+        plate: Option<BoxPx>,
     ) {
         let zoom = game.input.zoom_level();
         let cam = self.cam;
@@ -213,6 +204,9 @@ impl Panel<'_> {
             crate::app::presentation::mission_layout::tracker_bounds(view, p.support.is_some());
         let mut used = vec![panel];
         used.extend(dispatches);
+        // Text and solid quads render in separate passes. Reserve the entire
+        // illustrated panel before placing names or off-screen indicators.
+        used.extend(plate);
         for (id, area) in p.nav.sites.into_iter().enumerate() {
             let Some(area) = area.filter(|_| active(p, id)) else {
                 continue;
@@ -222,16 +216,11 @@ impl Panel<'_> {
             let (x, y) = pixel(cam, zoom, area.coord);
             let reach = (160. * zoom).ceil() as i32;
             if nav::overlap(view, [x - reach, y - reach, 2 * reach, 2 * reach]) {
-                self.border(view, area, zoom, c, 128);
-            }
-            if focused {
-                let pulse = p.nav.opening.as_ref().map_or(0, nav::Opening::pulse);
-                // A second, expanding perimeter follows the actual CellTags.
-                self.border(view, area, zoom, GOLD, 142 + pulse / 25);
+                self.zone(view, area, zoom, c, focused);
             }
             if !nav::inside(view, (x, y)) || nav::inside(panel, (x, y)) {
                 let rect = nav::edge_box(view, panel, [x, y], &used);
-                self.edge_arrow(view, rect, (x, y), id);
+                self.edge_arrow(view, rect, (x, y), Some(id));
                 used.push(rect);
                 continue;
             }
@@ -269,6 +258,9 @@ impl Panel<'_> {
                 self.line([a + 39, b + 5, w - 44, 26], &name, c, 0.5);
                 used.push(rect);
             }
+        }
+        if let Some(target) = signals::target(p) {
+            self.pin(view, panel, &mut used, target, zoom);
         }
         // Cartographic type has a subtle shadow and no floating plaque. Don't
         // paint place names on top of a numbered objective or the sidebar.
@@ -532,12 +524,60 @@ impl Panel<'_> {
                 self.rect([a - 2, b - 2, 5, 5], c, 1.);
             }
         }
+        if let Some([u, v, _]) = signals::target(p) {
+            let cell = ((u / 256) as u16, (v / 256) as u16);
+            let dots = mm.build_marker_dots_in_rect(
+                0., 0., x as f32, y as f32, w as f32, h as f32, [(cell, rgb(RED))],
+            );
+            if let Some(dot) = dots.first() {
+                self.radar_pin(aperture, (
+                    dot.position[0].round() as i32 + 1,
+                    dot.position[1].round() as i32 + 1,
+                ));
+            }
+        }
     }
 }
 
 #[cfg(all(test, tests_app_presentation))]
 mod map_label_tests {
     use super::*;
+
+    #[test]
+    fn translucent_spans_do_not_double_paint_or_fill_gaps_between_cells() {
+        let site = Area::read([128, 128, 0], 2, |x, y| {
+            matches!((x, y), (0, 0) | (1, 0) | (0, 1) | (2, -2))
+        });
+        let view = [0, 0, 640, 360];
+        for zoom in [1., 4. / 3., 2.] {
+            let cam = [-155., -80.];
+            let mut spans = Vec::new();
+            signals::area_spans(view, site, cam, zoom, |b| spans.push(b));
+            assert!(spans.iter().all(|&b| fits(view, b)));
+            for pair in spans.windows(2) {
+                let [a, b] = [pair[0], pair[1]];
+                assert!(a[1] < b[1] || (a[1] == b[1] && a[0] + a[2] < b[0]));
+            }
+            for (x, y, inside) in [(0, 0, true), (1, 0, true), (0, 1, true),
+                (1, 1, false), (1, -1, false), (2, -2, true)] {
+                let at = pixel(cam, zoom, [128 + x * 256, 128 + y * 256, 0]);
+                assert_eq!(spans.iter().any(|&b| nav::inside(b, at)), inside);
+            }
+        }
+    }
+
+    #[test]
+    fn terrain_text_and_marker_strokes_clear_the_illustration_and_the_soldier() {
+        let view = [0, 0, 1752, 1080];
+        let card = nav::Plate::new(nav::Intel::Rifle, 1920, 1080);
+        assert!(place_rect(view, &[card.panel], (130, 520), 100, 26).is_none());
+        if let Some(rect) = place_rect(view, &[card.panel], (664, 598), 96, 31) {
+            assert!(!nav::overlap(rect, card.panel));
+        }
+        assert!(!signals::ring_segment(18, true));
+        assert!(signals::ring_segment(18, false));
+        assert!(signals::ring_segment(6, true));
+    }
 
     #[test]
     fn west_gate_title_clears_the_tower_at_every_zoom() {

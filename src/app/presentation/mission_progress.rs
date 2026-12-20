@@ -27,6 +27,29 @@ pub fn support(open: bool, done: bool, closed: bool) -> Option<Support> {
     }
 }
 
+/// The reinforcement trigger places the whole squad on the entrance cell.
+/// Post its report once the new sprites have begun to spread, before the
+/// mission clock shows the next second. The visit itself remains fully frozen.
+#[derive(Default)]
+pub struct EntryReport(Option<(u64, String)>);
+
+impl EntryReport {
+    pub fn stage(&mut self, tick: u64, effects: &mut Vec<crate::sim::trigger_runtime::TriggerEffect>) {
+        use crate::sim::trigger_runtime::TriggerEffect;
+        if self.0.is_none() && let Some(index) = effects.iter().position(|effect| {
+            matches!(effect, TriggerEffect::LocalizedMessage { csf_label }
+                if super::mission_navigation::Signal::report(csf_label).is_some_and(|(_, visit)| visit))
+        }) && let TriggerEffect::LocalizedMessage { csf_label } = effects.remove(index) {
+            self.0 = Some((tick.saturating_add(12), csf_label));
+        }
+        if self.0.as_ref().is_some_and(|(due, _)| tick >= *due)
+            && let Some((_, csf_label)) = self.0.take()
+        {
+            effects.push(TriggerEffect::LocalizedMessage { csf_label });
+        }
+    }
+}
+
 pub struct Briefing {
     pub panel: [i32; 4],
     pub button: [i32; 4],
@@ -94,28 +117,43 @@ impl MissionProgress {
         if !self.nav.enabled || self.triggered.is_some() {
             return false;
         }
+        if self.nav.visit.is_none() && self.paused() {
+            return false;
+        }
+        use super::mission_navigation::{Intel, Visit};
+        let intro = match (self.nav.introductions, key) {
+            (true, "KW:MAJOR01_65") => Some(Intel::Rifle),
+            (true, "KW:MAJOR05_62") => Some(Intel::Gun),
+            _ => None,
+        };
         let waypoint = match key {
-            "KW:EAST" => 65, // Shagang approach, not the closed gate
-            "KW:BANK" => 63,
-            "KW:WEST" => 23,
             "KW:RAIL" | "KW:HELD" | "KW:RAILEND" => 54,
-            "KW:WAVE61" => 61,
-            "KW:WAVE62" => 62,
-            "KW:WAVE65" => 65,
-            "KW:LAST" => 64,
-            _ => return false,
+            _ => {
+                let Some((signal, visit)) = super::mission_navigation::Signal::report(key) else {
+                    return false;
+                };
+                log::info!("Mission signal report={key} visit={visit}");
+                // A regular update must not displace a tour already in progress.
+                if visit || self.nav.visit.is_none_or(|v| v.waypoint == 54) {
+                    self.nav.signal = Some(signal);
+                }
+                if !visit {
+                    return false;
+                }
+                signal.waypoint
+            }
         };
         if let Some(visit) = self.nav.visit.as_mut() {
             if visit.waypoint == waypoint || visit.next.is_some() {
                 return false;
             }
             visit.next = Some(waypoint);
+            visit.next_intro = intro;
             return true;
         }
-        if self.paused() {
-            return false;
-        }
-        self.nav.visit = Some(super::mission_navigation::Visit::new(waypoint, home));
+        let mut visit = Visit::new(waypoint, home);
+        visit.introduction = intro;
+        self.nav.visit = Some(visit);
         true
     }
 
@@ -165,6 +203,7 @@ impl MissionProgress {
         };
         if self.triggered.is_some() {
             self.nav.visit = None;
+            self.nav.signal = None;
         }
     }
 }
@@ -194,9 +233,8 @@ mod tests {
         p.deployment = Some((132, 150));
         p.observe(Some(768 * 15), 20, None);
         for (label, waypoint) in [
-            ("KW:EAST", 65), ("KW:BANK", 63), ("KW:WEST", 23),
-            ("KW:RAIL", 54), ("KW:LAST", 64), ("KW:HELD", 54),
-            ("KW:RAILEND", 54), ("KW:WAVE61", 61), ("KW:WAVE62", 62), ("KW:WAVE65", 65),
+            ("KW:MAJOR01_65", 65), ("KW:MAJOR05_62", 62), ("KW:MAJOR10_61", 61),
+            ("KW:RAIL", 54), ("KW:HELD", 54), ("KW:RAILEND", 54),
         ] {
             let home = (9.5, 21.25);
             assert!(p.visit_report(label, home));
@@ -212,11 +250,60 @@ mod tests {
         for key in ["KW:START", "KW:POST", "KW:ORDERS", "KW:HELDWIN", ""] {
             assert!(!p.visit_report(key, (1., 2.)));
         }
-        assert!(p.visit_report("KW:WEST", (2., 4.)));
+        assert!(p.visit_report("KW:MAJOR10_61", (2., 4.)));
         p.observe(None, 17, Some("KW:GATE"));
         assert!(p.nav.visit.is_none());
+        assert!(p.nav.signal.is_none());
         assert!(!p.visit_report("KW:EAST", (0., 0.)));
         assert_eq!(p.triggered, Some(Condition::Gate));
+    }
+
+    #[test]
+    fn entry_report_waits_for_visible_reinforcements_before_freezing_the_world() {
+        use crate::sim::trigger_runtime::TriggerEffect;
+        let mut queue = EntryReport::default();
+        let message = |label: &str| TriggerEffect::LocalizedMessage { csf_label: label.into() };
+        let mut effects = vec![message("KW:WAVE02_61"), message("KW:MAJOR10_61")];
+        queue.stage(140, &mut effects);
+        assert_eq!(effects.len(), 1);
+        assert!(matches!(&effects[0], TriggerEffect::LocalizedMessage { csf_label } if csf_label == "KW:WAVE02_61"));
+        effects.clear();
+        queue.stage(140, &mut effects);
+        queue.stage(151, &mut effects);
+        assert!(effects.is_empty());
+        queue.stage(152, &mut effects);
+        assert!(matches!(&effects[0], TriggerEffect::LocalizedMessage { csf_label } if csf_label == "KW:MAJOR10_61"));
+        effects.clear();
+        queue.stage(153, &mut effects);
+        assert!(effects.is_empty());
+    }
+
+    #[test]
+    fn regular_reports_leave_camera_and_orders_alone_even_at_a_major_entry() {
+        let mut p = briefing();
+        p.waiting = false;
+        for key in [
+            "KW:EAST", "KW:BANK", "KW:WEST", "KW:LAST",
+            "KW:WAVE02_61", "KW:WAVE03_62", "KW:WAVE04_61",
+            "KW:WAVE06_61", "KW:WAVE07_62", "KW:WAVE08_61", "KW:WAVE09_62",
+            "KW:WAVE11_62",
+        ] {
+            assert!(!p.visit_report(key, (12., 33.)), "{key}");
+            assert!(!p.paused());
+            let signal = p.nav.signal.unwrap();
+            if let Some(label) = key.strip_prefix("KW:WAVE") {
+                assert_eq!(signal.wave, Some(label[..2].parse().unwrap()));
+                assert_eq!(signal.waypoint, label[3..].parse::<i32>().unwrap());
+            } else {
+                assert!(signal.wave.is_none());
+            }
+        }
+        for bad in ["KW:MAJOR00_61", "KW:MAJOR10", "KW:MAJOR10_99", "KW:MAJOR1_61", "KW:MAJOR01_65_"] {
+            assert!(!p.visit_report(bad, (0., 0.)));
+        }
+        assert!(p.visit_report("KW:MAJOR10_61", (12., 33.)));
+        assert!(!p.visit_report("KW:WAVE11_62", (0., 0.)));
+        assert_eq!(p.nav.visit.unwrap().next, None);
     }
 
     #[test]
@@ -227,7 +314,10 @@ mod tests {
         p.waiting = false;
         assert!(!p.visit_report("KW:WAVE99", home));
         assert!(p.visit_report("KW:HELD", home));
-        assert!(p.visit_report("KW:WAVE61", (0., 0.)));
+        assert_eq!(p.nav.focus(), Some(2));
+        assert!(!p.visit_report("KW:WAVE02_61", (0., 0.)));
+        assert!(p.nav.visit.unwrap().next.is_none());
+        assert!(p.visit_report("KW:MAJOR10_61", (0., 0.)));
         let mut visit = p.nav.visit.unwrap();
         assert_eq!(visit.waypoint, 54);
         for t in [0, 650, 2650, 3300] {
@@ -240,6 +330,63 @@ mod tests {
         assert_eq!(second.waypoint, 61);
         p.observe(None, 0, Some("KW:FALLEN"));
         assert!(!p.paused());
+    }
+
+    #[test]
+    fn first_contacts_wait_for_explicit_confirmation_and_other_visits_return_automatically() {
+        use super::super::mission_navigation::{Intel, Phase};
+        for (key, intro) in [
+            ("KW:MAJOR01_65", Some(Intel::Rifle)),
+            ("KW:MAJOR05_62", Some(Intel::Gun)),
+            ("KW:MAJOR10_61", None), ("KW:RAIL", None),
+        ] {
+            let mut p = briefing();
+            p.nav.introductions = true;
+            p.waiting = false;
+            let home = (23., 82.);
+            let target = (85., 11.);
+            assert!(p.visit_report(key, home));
+            let v = p.nav.visit.as_mut().unwrap();
+            assert!(!v.confirm());
+            v.step(0, target);
+            v.step(650, target);
+            assert_eq!(v.intel(), intro);
+            v.step(2649, target);
+            assert!(!v.confirm());
+            v.step(2650, target);
+            if intro.is_some() {
+                assert!(v.ready());
+                assert_eq!(v.step(90500, target), target);
+                assert_eq!(v.phase, Phase::Hold);
+                assert!(v.confirm());
+                assert!(!v.confirm());
+            }
+            assert_eq!(v.phase, Phase::Return);
+            v.step(90501, target);
+            assert_eq!(v.step(91151, target), home);
+            assert_eq!(v.phase, Phase::Done);
+        }
+    }
+
+    #[test]
+    fn signals_expire_in_simulation_time_and_never_reveal_a_lost_target() {
+        let mut p = briefing();
+        p.waiting = false;
+        p.visit_report("KW:WAVE11_62", (0., 0.));
+        let mut s = p.nav.signal.unwrap();
+        assert_eq!(s.wave, Some(11));
+        let entrance = [100, 100, 0];
+        let soldier = [102, 111, 22];
+        s.update(None, Some(entrance));
+        assert_eq!(s.coord, Some(entrance));
+        s.update(Some(soldier), Some(entrance));
+        assert_eq!(s.coord, Some(soldier));
+        s.update(None, Some(entrance));
+        assert_eq!(s.coord, None);
+        for _ in 3..75 {
+            assert!(s.update(Some(soldier), None));
+        }
+        assert!(!s.update(Some(soldier), None));
     }
 
     #[test]
@@ -385,6 +532,26 @@ mod tests {
         assert_eq!(support(true, false, true), Some(Support::Missed));
         assert_eq!(support(true, true, false), Some(Support::Done));
         assert_eq!(support(true, true, true), Some(Support::Done));
+    }
+
+    #[test]
+    fn artwork_and_buttons_fit_and_leave_the_camera_target_clear() {
+        use super::super::mission_navigation::{Intel, Plate};
+        for (w, h) in [(1920, 1080), (2560, 1440), (3840, 2160), (3440, 1440)] {
+            for kind in [Intel::Guard, Intel::Rifle, Intel::Gun] {
+                let card = Plate::new(kind, w, h);
+                let [x, y, width, height] = card.panel;
+                assert!(x >= 0 && y >= 0 && x + width <= w && y + height <= h);
+                if kind != Intel::Guard {
+                    assert!(x + width < w * 42 / 100);
+                }
+                for [a, b, c, d] in [card.button(), card.image()] {
+                    assert!(a >= x && b >= y && a + c <= x + width && b + d <= y + height);
+                    assert!(c > 0 && d > 0);
+                }
+                assert!(card.image()[2] >= 500);
+            }
+        }
     }
 
     #[test]

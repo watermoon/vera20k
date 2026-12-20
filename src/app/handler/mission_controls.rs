@@ -39,7 +39,25 @@ pub(super) fn consume(state: &mut AppState, event: &WindowEvent) -> bool {
         }
         return true;
     }
-    if p.nav.visit.is_some() {
+    if let Some(visit) = p.nav.visit {
+        if let Some(kind) = visit.intel() {
+            let space = matches!(event, WindowEvent::KeyboardInput { event: key, is_synthetic: false, .. }
+                if key.state.is_pressed() && !key.repeat && key.physical_key == PhysicalKey::Code(KeyCode::Space));
+            let (x, y) = m.input.cursor_position();
+            let card = nav::Plate::new(kind, state.renderer.render_width(screen) as i32,
+                state.renderer.render_height(screen) as i32);
+            if (space || (left && nav::inside(card.button(), (x as i32, y as i32))))
+                && let Some(progress) = m.match_presentation.effects_mut().mission_progress.as_mut()
+                && let Some(visit) = progress.nav.visit.as_mut()
+                && visit.confirm()
+            {
+                progress.nav.capture_release = left;
+                log::info!("Mission intel confirmed kind={kind:?} tick={} ms={}",
+                    m.sim_runtime.committed_tick(), crate::app::match_runtime::frame_pacer::wall_clock_ms());
+                state.platform.window.request_redraw();
+                return true;
+            }
+        }
         // The camera is temporarily showing another part of the map. Never
         // turn a click there into a command, a selection or another jump.
         match event {

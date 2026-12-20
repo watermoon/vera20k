@@ -3626,6 +3626,15 @@ fn finish_simulation_frame(
         );
         // Authored Team/trigger Focus and lock effects precede TacticalAI in this Logic visit.
         // Coordinates were resolved by simulation before its final hash.
+        if frame_committed && !defer_visual_tail && !state.match_state.match_diagnostics.is_replay_playback()
+            && !state.match_state.is_watching()
+        {
+            let tick = state.match_state.sim_runtime.committed_tick();
+            let presentation = state.match_state.match_presentation.effects_mut();
+            if presentation.mission_progress.is_some_and(|p| p.nav.enabled && p.triggered.is_none()) {
+                presentation.entry_report.stage(tick, &mut trigger_effects);
+            }
+        }
         apply_trigger_effects(state, &trigger_effects, defer_visual_tail);
         // Scroll_Map (0x4A9840 -> 0x6D8530) accumulates mouse requests;
         // Tactical__AI commits/clamps them at 0x6D26F9..0x6D2770, before

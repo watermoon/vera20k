@@ -4150,7 +4150,14 @@ impl ApplicationHandler for App {
                         state.renderer.render_height(screen) as i32,
                     );
                     let (x, y) = state.match_state.input.cursor_position();
-                    button.hit(x as i32, y as i32)
+                    if state.match_state.match_presentation.effects().mission_progress.is_some_and(|p| p.nav.introductions) {
+                        use crate::app::presentation::mission_navigation::{self as nav, Intel, Plate};
+                        let card = Plate::new(Intel::Guard, state.renderer.render_width(screen) as i32,
+                            state.renderer.render_height(screen) as i32);
+                        nav::inside(card.button(), (x as i32, y as i32))
+                    } else {
+                        button.hit(x as i32, y as i32)
+                    }
                 }
                 WindowEvent::CursorMoved { position, .. } => {
                     crate::app::state::set_cursor_from_window(

@@ -222,6 +222,7 @@ pub fn draw_battlefield(
             (Some(atlas), "message_text"),
             (white, "tooltip_fill"),
             (white, "tooltip_border"),
+            (match_state.match_presentation.effects().mission_texture(), "mission_picture"),
             (Some(atlas), "tooltip_text"),
         ] {
             layer(&mut pass, texture, key, frame);

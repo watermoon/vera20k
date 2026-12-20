@@ -4,6 +4,7 @@ use super::mission_navigation::{self as nav, Area, Book, BoxPx, Point};
 mod dispatches;
 mod field;
 mod journal;
+mod intel;
 
 use super::mission_progress::{Briefing, Condition, MissionProgress, Support, support};
 use super::world::PresentationMatch;
@@ -12,6 +13,37 @@ use crate::app::{PlatformState, renderer_state::RendererState, strings::Strings}
 use crate::render::{batch::SpriteInstance, bit_font::BitFont};
 use crate::sim::world::Simulation;
 use crate::ui::game_screen::GameScreen;
+
+// Wave 01 is authored as TeamType 04000000. Read the live team on the
+// committed frame, never from a presentation snapshot with a dormant roster.
+fn wave_target(sim: &Simulation, wave: u8) -> Option<[i32; 3]> {
+    let viewer = sim.session().active_player_view_house()?;
+    let expected = 0x0400_0000 + u32::from(wave.checked_sub(1)?);
+    let team = sim.team_script_vm().teams_in_order().find(|t| {
+        t.team_type_id()
+            .and_then(|id| u32::from_str_radix(sim.interner().resolve(id), 16).ok())
+            == Some(expected)
+    })?;
+    // Mark the support weapon when a wave brings one. Retain the first
+    // visible rifleman as a fallback if the gunner has been lost.
+    team.members().filter_map(|id| {
+        if !sim.entities().is_live_on_map(id) {
+            return None;
+        }
+        let entity = sim.entities().get(id)?;
+        let pos = &entity.position;
+        let cell = (pos.rx(), pos.ry());
+        if sim.clicked_cell_is_shrouded(viewer, cell) != Ok(false) {
+            return None;
+        }
+        let [x, y] = crate::sim::movement::ground_pose::position_world_xy(pos);
+        let z = pos.exact_z_leptons().or_else(|| {
+            sim.trigger_cell_coord((cell.0 as i16, cell.1 as i16)).map(|c| c[2])
+        })?;
+        let gunner = sim.interner().resolve(entity.type_ref()).eq_ignore_ascii_case("IJMG");
+        Some((gunner, [x, y, z]))
+    }).min_by_key(|(gunner, _)| !gunner).map(|(_, coord)| coord)
+}
 
 impl MissionProgress {
     pub fn install(sim: &Simulation, strings: &Strings) -> Option<Self> {
@@ -39,6 +71,7 @@ impl MissionProgress {
         p.waiting = false; // Only a fresh map load arms the start button.
         p.refresh(sim);
         p.nav.enabled = strings.table()?.get("KW:DETAILS").is_some();
+        p.nav.introductions = strings.table()?.get("KW:INTEL_OK").is_some();
         if p.nav.enabled && strings.table()?.get("KW:READY").is_some() {
             p.deployment = sim
                 .trigger_runtime()
@@ -86,6 +119,14 @@ impl MissionProgress {
         else {
             return;
         };
+        if let Some(signal) = self.nav.signal.as_mut() {
+            let actor = signal.wave.and_then(|wave| wave_target(sim, wave));
+            let site = sim.session().waypoint_cell(signal.waypoint)
+                .and_then(|cell| sim.trigger_cell_coord(cell));
+            if !signal.update(actor, site) {
+                self.nav.signal = None;
+            }
+        }
         let runtime = sim.trigger_runtime();
         let status = support(
             runtime.local_variable_is_set(0),
@@ -359,6 +400,7 @@ pub(crate) fn draw(
     strings: &Strings,
     settings: &RetailOptionsProfile,
     show_dispatches: bool,
+    picture: &mut Option<(nav::Intel, BoxPx)>,
     fill: &mut Vec<SpriteInstance>,
     text: &mut Vec<SpriteInstance>,
 ) {
@@ -384,7 +426,17 @@ pub(crate) fn draw(
         fill,
         text,
     };
-    if p.waiting {
+    let w = renderer.render_width(screen) as i32;
+    let h = renderer.render_height(screen) as i32;
+    let (cx, cy) = view.input.cursor_position();
+    let cursor = (cx as i32, cy as i32);
+    if p.waiting && p.nav.introductions {
+        let kind = nav::Intel::Guard;
+        let plate = nav::Plate::new(kind, w, h);
+        panel.rect([0, 0, w, h], DARK, 0.65);
+        panel.plate(&plate, kind, &duration, true, cursor);
+        *picture = Some((kind, plate.image()));
+    } else if p.waiting {
         panel.briefing(
             renderer.render_width(screen) as i32,
             renderer.render_height(screen) as i32,
@@ -400,8 +452,6 @@ pub(crate) fn draw(
             settings,
         );
         let viewport = [x as i32, y as i32, w as i32, h as i32];
-        let (cx, cy) = view.input.cursor_position();
-        let cursor = (cx as i32, cy as i32);
         if p.nav.details {
             panel.book(
                 renderer.render_width(screen) as i32,
@@ -412,15 +462,26 @@ pub(crate) fn draw(
             );
             return;
         }
+        let intro = p.nav.visit.and_then(|visit| {
+            let kind = visit.intel()?;
+            let plate = nav::Plate::new(kind, renderer.render_width(screen) as i32, renderer.render_height(screen) as i32);
+            Some((kind, plate, visit.ready()))
+        });
+        let occupied = intro.as_ref().map(|(_, plate, _)| plate.panel);
         let dispatches = if show_dispatches {
-            panel.dispatches(viewport, view.messages.messages())
+            let height = occupied.map_or(viewport[3], |card| (card[1] - viewport[1] - 8).max(0));
+            panel.dispatches(viewport, view.messages.messages(), height)
         } else {
             None
         };
         if p.nav.enabled && p.triggered.is_none() {
-            panel.field(viewport, view, p, dispatches);
+            panel.field(viewport, view, p, dispatches, occupied);
             panel.radar(platform, renderer, screen, view, settings, p);
         }
         panel.tracker(viewport, p, &duration, cursor);
+        if let Some((kind, plate, ready)) = intro {
+            panel.plate(&plate, kind, &duration, ready, cursor);
+            *picture = Some((kind, plate.image()));
+        }
     }
 }

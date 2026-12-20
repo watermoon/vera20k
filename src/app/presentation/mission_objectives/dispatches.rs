@@ -4,7 +4,7 @@ use crate::render::bit_font::text_label_reveal;
 use crate::ui::messages::Message;
 
 impl Panel<'_> {
-    pub(super) fn dispatches(&mut self, view: BoxPx, messages: &[Message]) -> Option<BoxPx> {
+    pub(super) fn dispatches(&mut self, view: BoxPx, messages: &[Message], height_limit: i32) -> Option<BoxPx> {
         if messages.is_empty() {
             return None;
         }
@@ -18,7 +18,7 @@ impl Panel<'_> {
         let step = height + leading;
         let scale = height as f32 / self.font.cell_height();
         let available = right - gap - x - 2 * pad;
-        let limit = (view[3] - 2 * gap - 2 * leading) / step;
+        let limit = (height_limit.min(view[3]) - 2 * gap - 2 * leading) / step;
         if available < height || limit < 1 {
             return None;
         }
@@ -102,8 +102,36 @@ mod tests {
             fill: &mut fill,
             text: &mut text,
         };
-        panel.dispatches(view, list.messages());
+        panel.dispatches(view, list.messages(), view[3]);
         (fill, text)
+    }
+
+    #[test]
+    fn intel_panel_limits_dispatch_rows_without_shrinking_the_type() {
+        let font = make_vector_test_font();
+        let mut list = MessageList::new(3, 0, 6, 2000);
+        for line in ["北线接应", "首波来敌", "坚守西门"] {
+            post(&mut list, line, true);
+        }
+        let view = [0, 0, 1752, 1080];
+        let (_, full) = render(&font, &list, view, [0.; 2]);
+        let (mut fill, mut text) = (vec![], vec![]);
+        let mut panel = Panel {
+            font: &font,
+            strings: &Strings::new(None),
+            cam: [0.; 2],
+            fill: &mut fill,
+            text: &mut text,
+        };
+        let bounds = panel.dispatches(view, list.messages(), 90).unwrap();
+        assert!(bounds[1] + bounds[3] <= 90);
+        assert!(text.len() < full.len());
+        // Compare the same glyphs: the shortened block keeps the newest rows.
+        assert!(!text.is_empty());
+        for (actual, expected) in text.iter().zip(&full[full.len() - text.len()..]) {
+            assert_eq!(actual.uv_origin, expected.uv_origin);
+            assert_eq!(actual.size, expected.size);
+        }
     }
 
     #[test]

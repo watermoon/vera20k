@@ -1709,6 +1709,7 @@ fn upload_to_gpu(
         tooltip_border.clear();
         tooltip_text.clear();
     }
+    let mut mission_picture = None;
     crate::app::presentation::mission_objectives::draw(
         state.platform,
         state.renderer,
@@ -1717,6 +1718,7 @@ fn upload_to_gpu(
         state.strings,
         state.settings,
         show_dispatches,
+        &mut mission_picture,
         &mut tooltip_fill,
         &mut tooltip_text,
     );
@@ -1911,6 +1913,31 @@ fn upload_to_gpu(
         Some(raster) => quads.into_iter().map(|quad| raster.quad(quad)).collect(),
         None => quads,
     });
+    // Mission paintings follow the same camera transform and raster as the panel.
+    let mut illustration = None;
+    if !map_picture && let Some((kind, [x, y, width, height])) = mission_picture
+        && let Some(assets) = state.process_assets.manager()
+    {
+        let effects = state.match_state.match_presentation.effects_mut();
+        let pictures = &mut effects.mission_pictures;
+        let name = kind.image();
+        if pictures.picture(name).is_none() {
+            pictures.ask(&state.renderer.gpu, &state.renderer.batch_renderer, assets, [name.to_owned()]);
+        }
+        if let Some(part) = pictures.picture(name) {
+            effects.mission_sheet = Some(part.sheet);
+            let quad = crate::render::batch::SpriteInstance {
+                position: [state.match_state.input.camera_x() + x as f32,
+                           state.match_state.input.camera_y() + y as f32],
+                size: [width as f32, height as f32],
+                uv_origin: part.entry.uv_origin,
+                uv_size: part.entry.uv_size,
+                tint: [1.; 3], alpha: 1.,
+                ..Default::default()
+            };
+            illustration = Some(window_raster.map_or(quad, |r| r.quad(quad)));
+        }
+    }
     // The software cursor follows them into the window, last. A whole-map
     // picture carries no cursor: it would sit at the map's centre in every
     // published frame.
@@ -2185,6 +2212,7 @@ fn upload_to_gpu(
     pool.upload("tooltip_fill", &tooltip_fill);
     pool.upload("tooltip_border", &tooltip_border);
     pool.upload("tooltip_text", &tooltip_text);
+    pool.upload("mission_picture", illustration.as_slice());
     if let Some(ui) = state.match_state.ui_modules.as_ref() {
         crate::app::ui_modules::paint::upload(ui, &mut pool);
     }

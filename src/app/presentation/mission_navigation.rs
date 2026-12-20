@@ -12,8 +12,59 @@ pub enum Phase {
     Done,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Intel {
+    Guard,
+    Rifle,
+    Gun,
+}
+
+impl Intel {
+    pub fn image(self) -> &'static str {
+        match self {
+            Self::Guard => "kwguard.png",
+            Self::Rifle => "kwrifle.png",
+            Self::Gun => "kwgun.png",
+        }
+    }
+}
+
+/// Shared geometry for both rendering and hit testing at native resolution.
+pub struct Plate {
+    pub panel: BoxPx,
+    guard: bool,
+    scale: f32,
+}
+
+impl Plate {
+    pub fn new(kind: Intel, w: i32, h: i32) -> Self {
+        let guard = kind == Intel::Guard;
+        let scale = (w as f32 / 1920.).min(h as f32 / 1080.);
+        let px = |v: f32| (v * scale).round() as i32;
+        let (width, height) = if guard { (px(1480.), px(790.)) } else { (px(610.), px(670.)) };
+        let x = if guard { (w - width) / 2 } else { px(34.) };
+        let y = if guard { (h - height) / 2 } else { h - height - px(76.) };
+        Self { panel: [x, y, width, height], scale, guard }
+    }
+
+    pub fn at(&self, x: i32, y: i32, w: i32, h: i32) -> BoxPx {
+        let px = |v: i32| (v as f32 * self.scale).round() as i32;
+        [self.panel[0] + px(x), self.panel[1] + px(y), px(w), px(h)]
+    }
+
+    pub fn button(&self) -> BoxPx {
+        if self.guard { self.at(772, 684, 652, 66) } else { self.at(30, 583, 550, 60) }
+    }
+
+    pub fn image(&self) -> BoxPx {
+        if self.guard { self.at(42, 156, 666, 444) } else { self.at(30, 100, 550, 367) }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Visit {
+    pub introduction: Option<Intel>,
+    pub next_intro: Option<Intel>,
     pub waypoint: i32,
     pub home: (f32, f32),
     pub phase: Phase,
@@ -32,6 +83,8 @@ impl Visit {
             waypoint,
             home,
             phase: Phase::Outbound,
+            introduction: None,
+            next_intro: None,
             next: None,
             last: None,
             elapsed: 0,
@@ -42,9 +95,30 @@ impl Visit {
         self.last = None;
     }
 
+    pub fn intel(&self) -> Option<Intel> {
+        if self.phase == Phase::Hold { self.introduction } else { None }
+    }
+
+    pub fn ready(&self) -> bool {
+        self.intel().is_some() && self.elapsed >= Self::HOLD
+    }
+
+    pub fn confirm(&mut self) -> bool {
+        if !self.ready() {
+            return false;
+        }
+        self.phase = Phase::Return;
+        self.elapsed = 0;
+        self.last = None;
+        true
+    }
+
     pub fn continuation(self) -> Option<Self> {
         if self.phase == Phase::Done {
-            self.next.map(|waypoint| Self::new(waypoint, self.home))
+            self.next.map(|waypoint| Self {
+                introduction: self.next_intro,
+                ..Self::new(waypoint, self.home)
+            })
         } else {
             Some(self)
         }
@@ -60,6 +134,9 @@ impl Visit {
             Phase::Return => (target, self.home, Self::TRAVEL, Phase::Done),
             Phase::Done => return self.home,
         };
+        if self.ready() {
+            return target;
+        }
         if self.elapsed >= duration {
             // Start the next interval on this draw, never before arrival.
             self.phase = next;
@@ -124,8 +201,67 @@ impl Area {
     }
 }
 
+/// A report supplies the announced location. A wave can additionally follow
+/// one of its visible members, without revealing positions under the shroud.
+#[derive(Clone, Copy, Debug)]
+pub struct Signal {
+    pub waypoint: i32,
+    pub wave: Option<u8>,
+    pub coord: Option<[i32; 3]>,
+    tracked: bool,
+    frames: u8,
+}
+
+impl Signal {
+    pub fn report(key: &str) -> Option<(Self, bool)> {
+        let (waypoint, wave, visit) = match key {
+            "KW:EAST" => (65, None, false),
+            "KW:BANK" => (63, None, false),
+            "KW:WEST" => (23, None, false),
+            "KW:LAST" => (64, None, false),
+            _ => {
+                // The map, not the entrance or a timer, marks a batch leader.
+                let (label, visit) = if let Some(s) = key.strip_prefix("KW:MAJOR") {
+                    (s, true)
+                } else {
+                    (key.strip_prefix("KW:WAVE")?, false)
+                };
+                let (number, entry) = label.split_once('_')?;
+                if number.len() != 2 || !number.bytes().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+                let wave = number.parse::<u8>().ok().filter(|&n| n > 0)?;
+                let waypoint = match entry {
+                    "61" => 61,
+                    "62" => 62,
+                    "65" => 65,
+                    _ => return None,
+                };
+                (waypoint, Some(wave), visit)
+            }
+        };
+        Some((Self { waypoint, wave, coord: None, tracked: false, frames: 75 }, visit))
+    }
+
+    /// Only committed simulation frames consume the five-second signal.
+    pub fn update(&mut self, actor: Option<[i32; 3]>, site: Option<[i32; 3]>) -> bool {
+        if self.frames == 0 {
+            return false;
+        }
+        self.frames -= 1;
+        if !self.tracked && actor.is_some() {
+            log::info!("Mission signal wave={:?} actor={actor:?}", self.wave);
+        }
+        self.tracked |= actor.is_some();
+        self.coord = if self.tracked { actor } else { site };
+        true
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Navigation {
+    pub signal: Option<Signal>,
+    pub introductions: bool,
     pub enabled: bool,
     pub sites: [Option<Area>; 3],
     pub closing: Option<u32>,
@@ -238,6 +374,9 @@ impl Navigation {
     }
 
     pub fn focus(&self) -> Option<usize> {
+        if self.visit.is_some_and(|v| v.waypoint == WAYPOINTS[2]) {
+            return Some(2);
+        }
         self.opening.as_ref().and_then(Opening::focus)
     }
 

@@ -1177,6 +1177,9 @@ pub struct MatchEffectsPresentation {
     narrative_sync: crate::app::match_runtime::narrative_sync::NarrativeSync,
     outcome_banner_presentation: OutcomeBannerPresentation,
     pub mission_progress: Option<crate::app::presentation::mission_progress::MissionProgress>,
+    pub entry_report: crate::app::presentation::mission_progress::EntryReport,
+    pub mission_pictures: crate::render::ui_pictures::UiPictures,
+    pub mission_sheet: Option<u16>,
 }
 
 impl MatchEffectsPresentation {
@@ -1209,6 +1212,9 @@ impl MatchEffectsPresentation {
             narrative_sync: Default::default(),
             outcome_banner_presentation: Default::default(),
             mission_progress: None,
+            entry_report: Default::default(),
+            mission_pictures: Default::default(),
+            mission_sheet: None,
         }
     }
 
@@ -1463,6 +1469,13 @@ impl MatchEffectsPresentation {
     pub fn reset_outcome_banner_presentation(&mut self) {
         self.outcome_banner_presentation = Default::default();
         self.mission_progress = None;
+        self.entry_report = Default::default();
+        self.mission_pictures = Default::default();
+        self.mission_sheet = None;
+    }
+
+    pub fn mission_texture(&self) -> Option<&crate::render::batch::BatchTexture> {
+        self.mission_pictures.sheet(self.mission_sheet?)
     }
 }
 

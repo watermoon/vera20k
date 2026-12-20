@@ -1821,6 +1821,7 @@ pub(super) fn dispatch_draw_passes<S>(
         for (texture, key) in [
             (solid, "tooltip_fill"),
             (solid, "tooltip_border"),
+            (match_state.match_presentation.effects().mission_texture(), "mission_picture"),
             (font, "tooltip_text"),
         ] {
             draw_pooled_ui(&mut pass, &renderer.batch_renderer, pool, texture, key);
