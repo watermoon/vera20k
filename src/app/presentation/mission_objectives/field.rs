@@ -21,7 +21,122 @@ fn pixel(cam: [f32; 2], zoom: f32, [x, y, z]: [i32; 3]) -> Point {
     )
 }
 
+// Prefer the exact point. Move a name by a few line heights before hiding it.
+fn place_rect(view: BoxPx, used: &[BoxPx], (x, y): Point, w: i32, h: i32) -> Option<BoxPx> {
+    if w > view[2] || h > view[3] || !nav::inside(view, (x, y)) {
+        return None;
+    }
+    let left = (x - w / 2).clamp(view[0], view[0] + view[2] - w);
+    for (u, v) in [
+        (0, 0),
+        (0, -1),
+        (0, 1),
+        (-1, 0),
+        (1, 0),
+        (0, -2),
+        (0, 2),
+        (0, -3),
+        (0, 3),
+        (-1, 2),
+        (1, 2),
+    ] {
+        let r = [left + u * (w / 2 + 8), y - h / 2 + v * (h + 6), w, h];
+        if fits(view, r) && !used.iter().any(|b| nav::overlap(*b, r)) {
+            return Some(r);
+        }
+    }
+    None
+}
+
+fn warning(schedule: &str, elapsed: u32) -> Option<(i32, i32)> {
+    schedule.split('|').find_map(|row| {
+        let mut c = row.split(',');
+        let start = c.next()?.parse::<u32>().ok()?;
+        let end = c.next()?.parse::<u32>().ok()?;
+        let from = c.next()?.parse::<i32>().ok()?;
+        let to = c.next()?.parse::<i32>().ok()?;
+        ((start..end).contains(&elapsed)
+            && c.next().is_none()
+            && from != to
+            && (0..=701).contains(&from)
+            && (0..=701).contains(&to))
+        .then_some((from, to))
+    })
+}
+
+struct ApproachArrow {
+    tip: Point,
+    tail: Point,
+    wings: [Point; 2],
+    bounds: BoxPx,
+}
+
+fn approach_arrow(
+    view: BoxPx,
+    used: &[BoxPx],
+    a: Point,
+    b: Point,
+    zoom: f32,
+) -> Option<ApproachArrow> {
+    let dx = (a.0 - b.0) as f32;
+    let dy = (a.1 - b.1) as f32;
+    let len = dx.hypot(dy);
+    if len < 1. {
+        return None;
+    }
+    let at = |d: f32, s: f32| {
+        (
+            b.0 + ((d * dx - s * dy) / len).round() as i32,
+            b.1 + ((d * dy + s * dx) / len).round() as i32,
+        )
+    };
+    // Step away from a contested label, but never past the routing point.
+    for advance in [0., 32., 64., 96., 128., 160.] {
+        let offset = 104. * zoom + advance;
+        if offset >= len {
+            break;
+        }
+        let tip = at(offset, 0.);
+        let tail = at((offset + 84.).min(len), 0.);
+        if (tip.0 - tail.0).abs().max((tip.1 - tail.1).abs()) < 28 {
+            continue;
+        }
+        let bounds = [
+            tip.0.min(tail.0) - 15,
+            tip.1.min(tail.1) - 15,
+            (tip.0 - tail.0).abs() + 30,
+            (tip.1 - tail.1).abs() + 30,
+        ];
+        if fits(view, bounds) && !used.iter().any(|r| nav::overlap(*r, bounds)) {
+            return Some(ApproachArrow {
+                bounds,
+                tip,
+                tail,
+                wings: [at(offset + 18., -11.), at(offset + 18., 11.)],
+            });
+        }
+    }
+    None
+}
+
 impl Panel<'_> {
+    fn incoming(&self, p: MissionProgress) -> Option<(i32, i32)> {
+        if p.triggered.is_some() || p.paused() {
+            return None;
+        }
+        warning(
+            self.strings.table()?.get("KW:AXES")?,
+            p.duration.saturating_sub(p.remaining),
+        )
+    }
+
+    fn terrain_word(&mut self, [x, y, w, h]: BoxPx, label: &str, ink: Color) {
+        for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 2)] {
+            self.line([x + dx, y + dy, w, h], label, DARK, 0.5);
+        }
+        self.line([x, y, w, h], label, ink, 0.5);
+    }
+
     // Thick strokes made out of the same white texture as the mission panel.
     fn stroke(&mut self, bounds: BoxPx, (x, y): Point, (u, v): Point, c: Color, r: i32) {
         let n = ((x - u).abs().max((y - v).abs()) + 1) / 2;
@@ -138,31 +253,107 @@ impl Panel<'_> {
             return;
         };
         let sim = &rt.simulation;
-        let mut name_at = |coord: [i32; 3], key: &str, major: bool, water: bool| {
-            let (x, y) = pixel(cam, zoom, coord);
-            if !nav::inside(view, (x, y)) || (!major && zoom < 0.57) {
+        // Keep the terrain names outside the actual loss zones, including their leaders.
+        for (id, site) in p.nav.sites.into_iter().enumerate() {
+            if let Some(area) = site.filter(|_| active(p, id)) {
+                let (x, y) = pixel(cam, zoom, area.coord);
+                let r = (((if id == 2 { 150.0 } else { 90.0 }) * zoom).ceil() as i32) + 7;
+                used.push([x - r, y - r / 2, r * 2, r + 9]);
+            }
+        }
+        let screen = |x: i32, y: i32| pixel(cam, zoom, [x * 256 + 128, y * 256 + 128, 0]);
+        let project = |id| {
+            sim.session()
+                .waypoint_cell(id)
+                .map(|(x, y)| screen(x.into(), y.into()))
+        };
+        if let Some((from, to)) = self.incoming(p)
+            && let (Some(a), Some(b)) = (project(from), project(to))
+            && let Some(arrow) = approach_arrow(view, &used, a, b, zoom)
+        {
+            for (c, r) in [(DARK, 4), ([255, 139, 94], 2)] {
+                self.stroke(view, arrow.tail, arrow.tip, c, r);
+                for wing in arrow.wings {
+                    self.stroke(view, arrow.tip, wing, c, r);
+                }
+            }
+            used.push(arrow.bounds);
+        }
+        // An entire word travels together. Try spans on either side of a crossing, never
+        // scatter isolated characters on the bank or write through a plaque.
+        let font = (23. * zoom.clamp(0.8, 1.3)).round() as i32;
+        for (key, spans) in [
+            (
+                "KW:RIVER",
+                &[
+                    (179, 203, 0, -2),
+                    (178, 214, 0, -2),
+                    (179, 199, 0, -2),
+                    (180, 231, 0, -2),
+                    (177, 171, 0, -2),
+                    (186, 256, 0, -2),
+                ][..],
+            ),
+            (
+                "KW:CREEK",
+                &[
+                    (152, 203, 0, -2),
+                    (151, 215, 0, -2),
+                    (150, 221, 0, -2),
+                    (148, 185, 0, -2),
+                ][..],
+            ),
+        ] {
+            let label = self.strings.text(key);
+            let count = label.chars().count() as i32;
+            if !(1..=8).contains(&count) {
+                continue;
+            }
+            for &(x, y, dx, dy) in spans {
+                let first = screen(x, y);
+                let last = screen(x + (count - 1) * dx, y + (count - 1) * dy);
+                let w = font + 6;
+                let box_px = [
+                    first.0.min(last.0) - w / 2,
+                    first.1.min(last.1) - w / 2,
+                    (last.0 - first.0).abs() + w,
+                    (last.1 - first.1).abs() + w,
+                ];
+                if !fits(view, box_px) || used.iter().any(|b| nav::overlap(*b, box_px)) {
+                    continue;
+                }
+                for (i, ch) in label.chars().enumerate() {
+                    let (u, v) = screen(x + i as i32 * dx, y + i as i32 * dy);
+                    self.terrain_word(
+                        [u - w / 2, v - font / 2, w, font],
+                        &ch.to_string(),
+                        [184, 232, 243],
+                    );
+                }
+                used.push(box_px);
+                break;
+            }
+        }
+        let mut name_at = |coord: [i32; 3], key: &str, major: bool| {
+            let point = pixel(cam, zoom, coord);
+            if !nav::inside(view, point) || (!major && zoom < 0.57) {
                 return;
             }
             let label = self.strings.text(key);
-            let size = ((if major { 26. } else { 21. }) * zoom.clamp(0.8, 1.3)).round() as i32;
+            let size = ((if major { 27. } else { 22. }) * zoom.clamp(0.8, 1.3)).round() as i32;
             let width = label.chars().count() as i32 * size + 8;
-            let rect = [x - width / 2, y - size / 2, width, size];
-            if !fits(view, rect) || used.iter().any(|r| nav::overlap(*r, rect)) {
-                return;
+            if let Some(rect) = place_rect(view, &used, point, width, size + 4) {
+                self.terrain_word(
+                    rect,
+                    &label,
+                    if major {
+                        [255, 235, 182]
+                    } else {
+                        [248, 238, 207]
+                    },
+                );
+                used.push(rect);
             }
-            let [a, b, w, h] = rect;
-            self.line([a + 1, b + 2, w, h], &label, DARK, 0.5);
-            self.line(
-                rect,
-                &label,
-                if water {
-                    [178, 223, 225]
-                } else {
-                    [233, 220, 174]
-                },
-                0.5,
-            );
-            used.push(rect);
         };
         for (wp, key) in [
             (24, "KW:PLACE24"),
@@ -188,18 +379,10 @@ impl Panel<'_> {
                     ],
                     key,
                     wp == 24 || wp == 40 || wp == 41,
-                    false,
                 );
             }
         }
-        // Original authored water/sand polygons, away from both crossings.
-        for (x, y, key, water) in [
-            (177, 230, "KW:RIVER", true),
-            (151, 219, "KW:CREEK", true),
-            (149, 169, "KW:SAND", false),
-        ] {
-            name_at([x * 256 + 128, y * 256 + 128, 0], key, true, water);
-        }
+        name_at([149 * 256 + 128, 169 * 256 + 128, 0], "KW:SAND", true);
     }
 
     pub(super) fn radar(
@@ -236,6 +419,42 @@ impl Panel<'_> {
         );
         let [x, y, w, h] = frame.rect_to_frame_px(rect);
         let aperture = [x, y, w, h];
+        // Report a direction even when the camera is on the other front.
+        if let Some((from, to)) = self.incoming(p)
+            && let Some(rt) = game.sim_runtime.runtime()
+        {
+            let dot = |id| {
+                let (u, v) = rt.simulation.session().waypoint_cell(id)?;
+                let dots = mm.build_marker_dots_in_rect(
+                    0.,
+                    0.,
+                    x as f32,
+                    y as f32,
+                    w as f32,
+                    h as f32,
+                    [((u as u16, v as u16), rgb(RED))],
+                );
+                let pos = dots.first()?.position;
+                Some((pos[0].round() as i32 + 1, pos[1].round() as i32 + 1))
+            };
+            if let (Some(a), Some(b)) = (dot(from), dot(to)) {
+                let (u, v) = ((a.0 - b.0) as f32, (a.1 - b.1) as f32);
+                let distance = u.hypot(v);
+                if distance >= 1. {
+                    let at = |d: f32, s: f32| {
+                        (
+                            b.0 + ((u * d - v * s) / distance).round() as i32,
+                            b.1 + ((v * d + u * s) / distance).round() as i32,
+                        )
+                    };
+                    for (c, r) in [(DARK, 2), ([255, 139, 94], 1)] {
+                        for end in [at(19., 0.), at(10., 4.), at(10., -4.)] {
+                            self.stroke(aperture, at(6., 0.), end, c, r);
+                        }
+                    }
+                }
+            }
+        }
         for (id, site) in p.nav.sites.into_iter().enumerate() {
             let Some(area) = site.filter(|_| active(p, id)) else {
                 continue;
@@ -287,5 +506,46 @@ impl Panel<'_> {
                 self.rect([a - 2, b - 2, 5, 5], c, 1.);
             }
         }
+    }
+}
+
+#[cfg(all(test, tests_app_presentation))]
+mod map_label_tests {
+    use super::*;
+
+    #[test]
+    fn keep_type_inside_map_and_clear_of_the_objective_and_dispatch() {
+        let view = [0, 0, 800, 500];
+        let blocks = [[400, 200, 150, 88], [0, 0, 320, 84]];
+        for anchor in [(455, 236), (775, 300), (26, 94)] {
+            let name = place_rect(view, &blocks, anchor, 108, 24).unwrap();
+            assert!(fits(view, name));
+            assert!(!blocks.iter().any(|b| nav::overlap(*b, name)));
+        }
+        assert!(place_rect(view, &[view], (455, 236), 108, 24).is_none());
+        assert!(place_rect(view, &[], (450, 0), 801, 24).is_none());
+    }
+
+    #[test]
+    fn arrow_steps_clear_of_the_bridge_diamond_and_hud() {
+        let view = [0, 0, 1140, 900];
+        let target = (520, 434);
+        let reserved = [[423, 386, 194, 97], [805, 0, 335, 270]];
+        let arrow = approach_arrow(view, &reserved, (1060, 210), target, 1.).unwrap();
+        assert!(arrow.tip.0 < arrow.tail.0 && arrow.tip.1 > arrow.tail.1);
+        assert!(!reserved.iter().any(|b| nav::overlap(*b, arrow.bounds)));
+        assert!(approach_arrow(view, &[view], (1060, 210), target, 1.).is_none());
+        assert!(approach_arrow(view, &[], target, target, 1.).is_none());
+    }
+
+    #[test]
+    fn warnings_have_a_half_open_window_and_ignore_bad_rows() {
+        let schedule = "oops|132,150,65,60|190,200,63,64|2,6,-1,1|8,12,1,1";
+        for second in [0, 3, 9, 131, 150, 189, 200, 900] {
+            assert_eq!(warning(schedule, second), None);
+        }
+        assert_eq!(warning(schedule, 132), Some((65, 60)));
+        assert_eq!(warning(schedule, 149), Some((65, 60)));
+        assert_eq!(warning(schedule, 190), Some((63, 64)));
     }
 }
