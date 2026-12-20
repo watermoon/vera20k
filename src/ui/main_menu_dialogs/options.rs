@@ -407,11 +407,27 @@ pub struct ZoomGeometry {
     pub percent: u32,
     pub src_width: u32,
     pub src_height: u32,
+    /// Exact native extent when a mission uses a fractional layout scale.
+    pub native_frame: Option<(u32, u32)>,
     /// The window pixel where source pixel (0, 0) lands.
     pub origin: (u32, u32),
 }
 
 impl ZoomGeometry {
+    /// Fit a 1920×1080 logical view, preserving the native output and any extra
+    /// space on wider or taller displays. Percent alone cannot express 4/3.
+    pub fn mission(width: u32, height: u32) -> Self {
+        let (w, h) = (width.max(1), height.max(1));
+        let scale = (w as f64 / 1920.).min(h as f64 / 1080.).max(1.);
+        Self {
+            percent: (scale * 100.).round() as u32,
+            src_width: (w as f64 / scale).round() as u32,
+            src_height: (h as f64 / scale).round() as u32,
+            native_frame: Some((w, h)),
+            origin: (0, 0),
+        }
+    }
+
     pub fn new(window_width: u32, window_height: u32, percent: u32, shape: FrameShape) -> Self {
         let percent = percent.max(100);
         let mut src_width = (window_width * 100 / percent).max(1);
@@ -424,6 +440,7 @@ impl ZoomGeometry {
             }
         }
         let zoom = Self {
+            native_frame: None,
             percent,
             src_width,
             src_height,
@@ -441,16 +458,22 @@ impl ZoomGeometry {
 
     /// Window pixels per source pixel.
     pub fn scale(self) -> f32 {
+        if let Some((w, h)) = self.native_frame {
+            return (w as f32 / 1920.).min(h as f32 / 1080.).max(1.);
+        }
         self.percent as f32 / 100.0
     }
 
     /// Whether every source pixel is a whole block of window pixels.
     pub fn is_sharp(self) -> bool {
-        self.percent.is_multiple_of(100)
+        self.scale().fract() == 0.0
     }
 
     /// The scaled frame, in whole window pixels.
     pub fn frame_size(self) -> (u32, u32) {
+        if let Some(size) = self.native_frame {
+            return size;
+        }
         (
             self.src_width * self.percent / 100,
             self.src_height * self.percent / 100,
@@ -1057,7 +1080,10 @@ pub const WHEEL_ZOOM_STEP_MAX: u8 = 20;
 
 /// Clamp a `[VERA] WheelZoomStep=` integer into the supported percentage range.
 pub fn clamp_wheel_zoom_step(value: i32) -> u8 {
-    value.clamp(i32::from(WHEEL_ZOOM_STEP_MIN), i32::from(WHEEL_ZOOM_STEP_MAX)) as u8
+    value.clamp(
+        i32::from(WHEEL_ZOOM_STEP_MIN),
+        i32::from(WHEEL_ZOOM_STEP_MAX),
+    ) as u8
 }
 
 /// Wheel zoom spring smoothness (`[VERA] WheelZoomSmoothness=`, 0 = instant,
@@ -1857,7 +1883,10 @@ impl Default for LauncherOptionsValues {
             (S::Score, 4),
             (S::Sound, 7),
             (S::Voice, 7),
-            (S::WheelZoomStep, WHEEL_ZOOM_STEP_DEFAULT - WHEEL_ZOOM_STEP_MIN),
+            (
+                S::WheelZoomStep,
+                WHEEL_ZOOM_STEP_DEFAULT - WHEEL_ZOOM_STEP_MIN,
+            ),
             (
                 S::WheelZoomSmoothness,
                 WHEEL_ZOOM_SMOOTHNESS_DEFAULT - WHEEL_ZOOM_SMOOTHNESS_MIN,
@@ -2591,6 +2620,45 @@ mod tests {
     use super::*;
     use crate::ui::main_menu_dialogs::options::shell::LauncherOptionsLayout;
     use crate::ui::shell::geom::RectPx;
+
+    #[test]
+    fn mission_native_frame_and_pointer_keep_the_same_view() {
+        for (w, h, scale) in [(1920, 1080, 1.), (2560, 1440, 4. / 3.), (3840, 2160, 2.)] {
+            let g = ZoomGeometry::mission(w, h);
+            assert_eq!((g.src_width, g.src_height), (1920, 1080));
+            assert_eq!(g.frame_size(), (w, h));
+            assert_eq!(g.origin, (0, 0));
+            assert_eq!(g.scale(), scale);
+            assert_eq!(g.is_whole_window(w, h), w == 1920);
+            for (x, y) in [(0., 0.), (960., 540.), (1548., 274.), (1919., 1079.)] {
+                let (u, v) = g.source_to_window(x, y);
+                let (a, b) = g.window_to_source(u, v);
+                assert!((a - x).abs() < 0.001 && (b - y).abs() < 0.001);
+            }
+            assert_eq!(g.window_to_source(w as f32, h as f32), (1919., 1079.));
+        }
+    }
+
+    #[test]
+    fn mission_resize_keeps_native_edges_and_preserves_legacy_zoom() {
+        for (w, h) in [
+            (3440, 1440),
+            (2560, 1600),
+            (2049, 1153),
+            (1440, 900),
+            (1, 1),
+        ] {
+            let g = ZoomGeometry::mission(w, h);
+            assert!(g.src_width > 0 && g.src_height > 0);
+            assert_eq!(g.frame_size(), (w, h));
+            assert!(g.scale() >= 1.);
+        }
+        assert_eq!(Zoom::Auto.percent(3840, 2160), 300);
+        assert_eq!(
+            ZoomGeometry::new(2560, 1440, 200, FrameShape::Window).src_width,
+            1280
+        );
+    }
 
     /// The frame's cues and events.
     fn drained(state: &mut OptionsDialogState) -> (Vec<PageCue>, Vec<LauncherOptionsEvent>) {

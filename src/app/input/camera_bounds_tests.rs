@@ -205,6 +205,7 @@ fn rounded_camera_clamp_never_exposes_outside_map_edge_pixels() {
         let floor = whole_map_zoom_for(origin, view, (area.2, area.3));
         let scale = percent as f32 / 100.0;
         let frame = (percent != 100).then_some(ZoomGeometry {
+            native_frame: None,
             percent,
             src_width: (origin.0 + view.0) as u32 + 168,
             src_height: (origin.1 + view.1) as u32,
@@ -296,6 +297,7 @@ fn clicks_follow_the_rendered_pixel_at_half_pixel_map_edges() {
     let mut input = MatchInputState::new(Default::default());
     input.set_zoom_immediate(0.25);
     let scaled = ZoomGeometry {
+        native_frame: None,
         percent: 150,
         src_width: 800,
         src_height: 600,

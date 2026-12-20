@@ -252,7 +252,7 @@ pub(crate) fn build_tile_atlas(
     }
     log::info!("Map uses {} unique tile keys", needed.len());
 
-    let images: HashMap<TileKey, TileImage> =
+    let mut images: HashMap<TileKey, TileImage> =
         theater::load_tile_images(asset_manager, lookup, palette, &needed);
     // VERA's HD art terrain collection: every tile of the theater, not only
     // the map's, for the offline upscaler (`render::hd_terrain`).
@@ -269,7 +269,19 @@ pub(crate) fn build_tile_atlas(
         return None;
     }
 
-    let atlas: TileAtlas = tile_atlas::build_atlas(gpu.device(), gpu.queue(), batch, &images);
+    let ground = asset_manager.get_ref("kwland.bin").and_then(|index| {
+        let result = asset_manager
+            .get_ref("kwland.png")
+            .and_then(|png| tile_atlas::mission::add_tiles(&mut images, index, png));
+        if result.is_none() {
+            log::warn!("Invalid Wanping ground atlas or cell table");
+        }
+        result
+    });
+    let mut atlas: TileAtlas = tile_atlas::build_atlas(gpu.device(), gpu.queue(), batch, &images);
+    if let Some(index) = ground {
+        atlas.set_mission_art(index);
+    }
     log::info!("Atlas built: {} tiles", atlas.tile_count());
     Some(atlas)
 }

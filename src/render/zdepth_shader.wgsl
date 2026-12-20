@@ -161,8 +161,11 @@ fn fs_main(input: VertexOutput) -> FragOutput {
     let local_world: vec2f = shared_world - input.world_rect.xy;
     let world_span: vec2f = max(input.world_rect.zw, vec2f(1.0));
     let is_one_to_one: bool = all(abs(world_span - tile_size_px) < vec2f(0.5));
+    // Per-cell mission art stores two texels per world pixel. Share the
+    // sample origin across diamonds so fractional scaling leaves no cracks.
+    let dense = all(abs(tile_size_px - world_span * 2.0) < vec2f(0.5));
     let local_px: vec2f = select(
-        input.uv * depth_dims - tile_origin_px,
+        select(input.uv * depth_dims - tile_origin_px, local_world * 2.0, dense),
         floor(shared_world) - input.world_rect.xy,
         is_one_to_one,
     );
@@ -190,14 +193,14 @@ fn fs_main(input: VertexOutput) -> FragOutput {
             discard;
         }
         let max_lod = zdepth_mip.x;
-        if (camera.zoom < ZOOM_EXACT_MIN && max_lod > 0.0) {
+        if ((camera.zoom < ZOOM_EXACT_MIN || dense) && max_lod > 0.0) {
             let span = select(
                 max(length(uv_dx * depth_dims), length(uv_dy * depth_dims)),
                 1.0 / max(camera.zoom, 1e-6),
                 is_one_to_one,
             );
             let sample_uv = select(
-                input.uv,
+                select(input.uv, (tile_origin_px + local_world * 2.0) / depth_dims, dense),
                 (tile_origin_px + local_world) / depth_dims,
                 is_one_to_one,
             );

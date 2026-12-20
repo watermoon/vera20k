@@ -293,7 +293,7 @@ pub(super) fn build_world_instances(
     } else {
         (None, None)
     };
-    let terrain = if let Some(grid) = match_state.match_presentation.map_view().terrain_draw_grid() {
+    let mut terrain = if let Some(grid) = match_state.match_presentation.map_view().terrain_draw_grid() {
         // Terrain draws regardless of shroud — the native tile walk has no
         // explored gate (`CellOverlay_TileDraw @ 0x00480350`); the flat shroud
         // curtain blacks out unexplored ground in the multiply pass.
@@ -316,6 +316,9 @@ pub(super) fn build_world_instances(
     } else {
         Default::default()
     };
+    if let Some(atlas) = match_state.match_presentation.atlases().tile_atlas() {
+        atlas.apply_mission_art(&mut terrain);
+    }
     let terrain_span = terrain_started.elapsed();
 
     // Map overlays and walls remain in the fixed per-cell draw plan. Terrain

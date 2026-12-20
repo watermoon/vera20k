@@ -167,6 +167,7 @@ pub struct RetailOptionsProfile {
     /// Whether battles keep gamemd's 4:3 screen shape, with bars on a window
     /// of any other shape, instead of filling the window.
     original_shape: bool,
+    mission_view: bool,
     /// The Options page's battle sidebar size.
     sidebar: crate::ui::main_menu_dialogs::options::SidebarSize,
     /// `[VERA] SidebarColumns=`: the cameo columns the sidebar lays inside its
@@ -624,6 +625,7 @@ impl Default for RetailOptionsProfile {
             full_screen: false,
             zoom: crate::ui::main_menu_dialogs::options::Zoom::Auto,
             original_shape: false,
+            mission_view: false,
             sidebar: crate::ui::main_menu_dialogs::options::SidebarSize::Normal,
             sidebar_columns: crate::ui::main_menu_dialogs::options::SidebarColumns::Two,
             yr_original_style: false,
@@ -972,6 +974,7 @@ impl RetailOptionsProfile {
                 vera.read_int("Zoom", self.zoom.ini_value()),
             );
             self.original_shape = vera.read_bool("OriginalShape", self.original_shape);
+            self.mission_view = vera.read_bool("MissionView", self.mission_view);
             self.sidebar = crate::ui::main_menu_dialogs::options::SidebarSize::from_ini_value(
                 vera.read_int("Sidebar", self.sidebar.ini_value()),
             );
@@ -1773,6 +1776,9 @@ impl RetailOptionsProfile {
     }
     pub fn zoom(&self) -> Zoom {
         self.zoom
+    }
+    pub fn mission_view(&self) -> bool {
+        self.mission_view
     }
     pub fn original_shape(&self) -> bool {
         self.original_shape
@@ -2998,6 +3004,7 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         );
         assert!(!defaults.retained_profile.full_screen);
         assert_eq!(defaults.retained_profile.zoom, Zoom::Auto);
+        assert!(!defaults.retained_profile.mission_view());
         assert!(!defaults.retained_profile.original_shape);
         assert_eq!(defaults.retained_profile.sidebar, SidebarSize::Normal);
         // The sidebar keeps gamemd's two columns until the list says otherwise.
@@ -3017,12 +3024,13 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
 
         let load = load_snapshot(
             &RetailStartupOptions::default(),
-            b"[VERA]\nFullScreen=yes\nZoom=2\nOriginalShape=yes\nSidebar=150\nShiftQueue=yes\nShiftQueueCount=8\nSoloSkirmish=yes\n",
+            b"[VERA]\nFullScreen=yes\nZoom=2\nOriginalShape=yes\nMissionView=yes\nSidebar=150\nShiftQueue=yes\nShiftQueueCount=8\nSoloSkirmish=yes\n",
         );
         assert!(load.retained_profile.full_screen);
         // The first release saved the whole factor.
         assert_eq!(load.retained_profile.zoom, Zoom::Percent(200));
         assert!(load.retained_profile.original_shape);
+        assert!(load.retained_profile.mission_view());
         assert_eq!(load.retained_profile.sidebar, SidebarSize::Large);
         assert!(!load.retained_profile.yr_original_style);
         assert!(!load.retained_profile.mix_edition_playlists);

@@ -731,6 +731,9 @@ pub fn match_zoom_geometry(
         all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
     )))]
     let original_shape = profile.original_shape();
+    if profile.mission_view() && platform.capture.choices().is_none() {
+        return ZoomGeometry::mission(width, height);
+    }
     let (percent, shape) = if let Some(capture) = platform.capture.choices() {
         let zoom = capture.zoom;
         (zoom.percent(width, height), FrameShape::Window)
@@ -763,6 +766,15 @@ pub fn sync_zoom_pass(
     }
     let (width, height) = (renderer.gpu.config().width, renderer.gpu.config().height);
     let geometry = match_zoom_geometry(platform, &renderer.gpu, profile);
+    if profile.mission_view() {
+        log::info!(
+            "Mission viewport: {width}x{height}, frame {:?}, layout {}x{}, scale {:.6}",
+            geometry.frame_size(),
+            geometry.src_width,
+            geometry.src_height,
+            geometry.scale()
+        );
+    }
     if geometry.is_whole_window(width, height) {
         renderer.upscale_pass = None;
     } else if let Some(pass) = renderer.upscale_pass.as_mut() {

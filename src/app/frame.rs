@@ -179,7 +179,13 @@ fn shake_central_rect(
 
     if let Some(geometry) = renderer.upscale_pass.as_ref().map(|pass| pass.geometry()) {
         let (frame_width, frame_height) = geometry.frame_size();
-        let scaled = |source: u32| source.saturating_mul(geometry.percent).saturating_div(100);
+        let scaled = |source: u32| {
+            if geometry.native_frame.is_some() {
+                (source as f64 * f64::from(geometry.scale())).round() as u32
+            } else {
+                source.saturating_mul(geometry.percent).saturating_div(100)
+            }
+        };
         let central_x = scaled(central_source_x).min(frame_width);
         let central_width = scaled(central_source_width);
         [
@@ -4745,9 +4751,7 @@ fn battlefield_panel_placement(
     );
     let (scale, origin) = renderer
         .tactical_zoom(screen)
-        .map_or((1.0, (0, 0)), |zoom| {
-            (zoom.percent as f32 / 100.0, zoom.origin)
-        });
+        .map_or((1.0, (0, 0)), |zoom| (zoom.scale(), zoom.origin));
     #[cfg(target_os = "android")]
     let (left, top) = {
         let edge = crate::app::diagnostics::performance_overlay::EDGE;

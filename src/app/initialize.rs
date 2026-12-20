@@ -564,7 +564,13 @@ impl App {
         // was left, as gamemd's shell does (`WinMain` 006BD9B5,
         // `RetailOptionsLoad`); VERA opens it at 1024x768 where gamemd's shell
         // is 800x600 (`player_launch_window_size`).
-        let inner_size: winit::dpi::Size = if capture {
+        // The mission's window size is in output pixels, independent of desktop DPI.
+        // Borderless fullscreen still follows the actual monitor dimensions.
+        let mission_view = !capture && options_profile.mission_view();
+        let inner_size: winit::dpi::Size = if mission_view {
+            let (w, h) = options_profile.screen_size();
+            PhysicalSize::new(w.clamp(1920, 8192) as u32, h.clamp(1080, 8192) as u32).into()
+        } else if capture {
             PhysicalSize::new(window_width, window_height).into()
         } else {
             winit::dpi::LogicalSize::new(window_width, window_height).into()
@@ -604,7 +610,11 @@ impl App {
         // window size, 800x600. Internal retail 640x480 art remains available
         // to the startup shell and sealed capture paths.
         if !capture {
-            window_attrs = window_attrs.with_min_inner_size(winit::dpi::LogicalSize::new(800, 600));
+            window_attrs = if mission_view {
+                window_attrs.with_min_inner_size(PhysicalSize::new(1920u32, 1080u32))
+            } else {
+                window_attrs.with_min_inner_size(winit::dpi::LogicalSize::new(800, 600))
+            };
         }
         // The Wayland app ID and X11 class, which the AppImage's desktop entry
         // names (StartupWMClass), so docks show its icon for the window.

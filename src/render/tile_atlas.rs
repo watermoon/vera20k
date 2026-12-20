@@ -23,6 +23,8 @@
 //! - Part of render/ — depends on render/gpu, render/batch.
 //! - Reads TileKey/TileImage from map/theater (simple data types, no logic).
 
+pub mod mission;
+
 use std::collections::HashMap;
 
 use crate::map::theater::{TileImage, TileKey};
@@ -81,6 +83,7 @@ pub struct TileAtlas {
     /// VERA's HD art terrain (`render::hd_terrain::RgbaTwin`), when this
     /// start has a pack with tiles.
     hd: Option<crate::render::hd_terrain::RgbaTwin>,
+    mission_art: Option<Box<[u8]>>,
 }
 
 impl TileAtlas {
@@ -151,6 +154,7 @@ pub fn build_atlas(
             mip_levels: 1,
             uv_map: LookupMap::default(),
             hd: None,
+            mission_art: None,
         };
     }
 
@@ -244,6 +248,7 @@ pub fn build_atlas(
         mip_levels,
         uv_map,
         hd,
+        mission_art: None,
     }
 }
 
