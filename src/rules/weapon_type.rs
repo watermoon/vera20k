@@ -54,6 +54,43 @@ impl PhobosLaserPositionUpdate {
     }
 }
 
+/// Optional infantry rules. Durations have already been converted to simulation frames.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TacticalWeapon {
+    pub magazine: u32,
+    pub carried: u32,
+    pub reload: u32,
+    pub resupply: u32,
+    pub suppression: u32,
+    pub burst_gap: u32,
+    pub near_accuracy: u32,
+    pub far_accuracy: u32,
+    pub cover_penalty: u32,
+    pub suppressed_penalty: u32,
+}
+
+impl TacticalWeapon {
+    fn read(section: &IniSection) -> Option<Self> {
+        let magazine = section.read_int("Tactical.Magazine", 0);
+        if magazine <= 0 {
+            return None;
+        }
+        let percent = |key, fallback| section.read_int(key, fallback).clamp(0, 100) as u32;
+        Some(Self {
+            magazine: magazine as u32,
+            carried: section.read_int("Tactical.Carried", magazine).max(magazine) as u32,
+            reload: section.read_int("Tactical.ReloadFrames", 1).max(1) as u32,
+            resupply: section.read_int("Tactical.ResupplyFrames", 1).max(1) as u32,
+            suppression: section.read_int("Tactical.SuppressionFrames", 0).max(0) as u32,
+            burst_gap: section.read_int("Tactical.BurstGapFrames", 1).max(1) as u32,
+            near_accuracy: percent("Tactical.NearAccuracy", 100),
+            far_accuracy: percent("Tactical.FarAccuracy", 100),
+            cover_penalty: percent("Tactical.CoverPenalty", 0),
+            suppressed_penalty: percent("Tactical.SuppressedPenalty", 0),
+        })
+    }
+}
+
 /// A weapon definition parsed from a rules.ini section.
 ///
 /// Weapons are the bridge between units and damage. A unit fires a weapon,
@@ -83,6 +120,7 @@ pub struct WeaponType {
     pub range_leptons: i32,
     /// Rate of fire: frames between consecutive shots (lower = faster).
     pub rof: i32,
+    pub tactical: Option<TacticalWeapon>,
     /// Native stored travel speed in leptons/frame, after ReadSpeed and the
     /// per-pass ballistic postpass. Authored Speed=40 reads as 102. Zero alone
     /// does not designate hitscan; projectile type and launch determine motion.
@@ -690,6 +728,7 @@ impl WeaponType {
             // 0x00771CB6.
             range_leptons: 0,
             rof: section.read_int("ROF", 0),
+            tactical: TacticalWeapon::read(section),
             speed: 0,
             projectile: None,
             warhead: None,

@@ -3568,6 +3568,13 @@ impl RuleSet {
                 control_anims.hash(&mut hasher);
             }
         }
+        let tactical = Self::by_upper_id(self.weapon_entries().filter_map(|(id, weapon)| {
+            weapon.tactical.map(|profile| (id, (profile, weapon.rof, weapon.burst)))
+        }));
+        if !tactical.is_empty() {
+            b"infantry-tactical-v1".hash(&mut hasher);
+            tactical.hash(&mut hasher);
+        }
         Self::by_upper_id(self.weapon_entries().map(|(id, weapon)| {
             (
                 id,

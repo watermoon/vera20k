@@ -1050,14 +1050,19 @@ fn drop_pod_entity_converts_with_stopped_charge_timer_and_clear_fire_once_flag()
     let current = save_codec::serialize(&entity).unwrap();
     assert_eq!(
         current.len(),
-        old.len() + 8 + 1 + 4 + 4 + 1 + 1,
-        "the two new entity fields, the warhead interval counter, the mind-control threat frame, the absent parked-shield option, and the absent kratos_aircraft_attitude option add their wire bytes"
+        old.len() + 8 + 1 + 4 + 4 + 1 + 1 + 10,
+        "the previous additions plus two tactical counters and two absent deadlines"
     );
 
     let mut missing = Vec::new();
     let (restored, rest) =
         save_codec::deserialize_previous::<GameEntity>(&old, previous, &mut missing).unwrap();
     assert!(rest.is_empty());
+    assert_eq!(
+        restored.infantry_for_test().unwrap().tactical,
+        Default::default(),
+        "soldiers from older layouts have all rounds and no outstanding wait"
+    );
     assert_eq!(
         restored.charge_turret_state_for_test(),
         (42, CdTimer::default()),

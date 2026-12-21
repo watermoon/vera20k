@@ -40,6 +40,8 @@ pub struct InfantryRuntime {
     /// `GameEntity::renew_web` sets it, with the timer.
     #[serde(default)]
     webbed: bool,
+    #[serde(default)]
+    pub tactical: TacticalState,
 }
 
 impl Default for InfantryRuntime {
@@ -165,6 +167,7 @@ impl InfantryRuntime {
             idle_action_timer: MissionTimer::default(),
             cell_entry_blocked: false,
             webbed: false,
+            tactical: TacticalState::default(),
         }
     }
 }
@@ -188,5 +191,73 @@ impl WebTimer {
     /// The frame the web runs out.
     pub const fn expires(self) -> i32 {
         self.0
+    }
+}
+
+/// Shared by a soldier's standing, deployed and occupied firing positions.
+/// Absolute deadlines also run while the soldier is moving or has no target.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub struct TacticalState {
+    spent: u32,
+    ready_at: Option<u32>,
+    supply_wait: u32,
+    suppressed_until: Option<u32>,
+}
+
+impl TacticalState {
+    fn pending(deadline: Option<u32>, now: u32) -> bool {
+        deadline.is_some_and(|at| (at.wrapping_sub(now) as i32) > 0)
+    }
+
+    pub fn ready(self, now: u32) -> bool {
+        !Self::pending(self.ready_at, now)
+    }
+
+    pub fn suppressed(self, now: u32) -> bool {
+        Self::pending(self.suppressed_until, now)
+    }
+
+    pub fn under_fire(&mut self, now: u32, suppression: u32) {
+        // Incoming rounds interrupt an unfinished resupply, never a magazine change.
+        if self.supply_wait != 0 && !self.ready(now) {
+            self.ready_at = Some(now.wrapping_add(self.supply_wait));
+        }
+        if suppression > 0
+            && (!self.suppressed(now)
+                || self
+                    .suppressed_until
+                    .is_some_and(|end| end.wrapping_sub(now) < suppression))
+        {
+            self.suppressed_until = Some(now.wrapping_add(suppression));
+        }
+    }
+
+    /// Charge a launched round, including a miss, and return the minimum wait.
+    pub fn fired(
+        &mut self,
+        now: u32,
+        gun: crate::rules::weapon_type::TacticalWeapon,
+        burst: i32,
+        interval: i32,
+    ) -> u32 {
+        if self.supply_wait != 0 {
+            self.spent = 0;
+            self.supply_wait = 0;
+        }
+        self.spent += 1;
+        let wait = if self.spent >= gun.carried {
+            self.supply_wait = gun.resupply;
+            gun.resupply
+        } else if self.spent.is_multiple_of(gun.magazine) {
+            gun.reload
+        } else if self.spent.is_multiple_of(burst.max(1) as u32) {
+            interval.max(1) as u32
+        } else {
+            gun.burst_gap
+        };
+        self.ready_at = Some(now.wrapping_add(wait));
+        wait
     }
 }

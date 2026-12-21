@@ -1110,6 +1110,18 @@ const HISTORY: &[Writer] = &[
         after: &[0xECAC_4C4A],
         adds: &[Fields("GameEntity", &["kratos_aircraft_attitude"])],
     },
+    // The previous campaign writer appended the local deployment order.
+    Writer {
+        layout: 0xDD91_24B1,
+        after: &[0xE752_322A],
+        adds: &[Variant("Command", "FinishDeployment")],
+    },
+    // Older soldiers start with full magazines and no outstanding cooldown.
+    Writer {
+        layout: 0x8E74_9CE5,
+        after: &[0xDD91_24B1],
+        adds: &[Fields("InfantryRuntime", &["tactical"])],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

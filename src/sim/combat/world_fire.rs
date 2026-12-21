@@ -70,6 +70,7 @@ mod aircraft_release;
 
 mod admission_phases;
 mod shot_phases;
+mod tactical;
 
 /// FireAt6FF4CC..6FF647 has one exclusive effect ladder. Sonic's earlier
 /// Wave creation is independent; these flags select the later alternative.
@@ -2573,6 +2574,18 @@ pub(super) fn emit_admitted_fire(
             return None;
         }
     }
+    let tactical_shooter = if weapon.tactical.is_some() {
+        Some(tactical::ready_shooter(
+            &mut world.substrate.entities,
+            snap,
+            obj,
+            is_garrison,
+            selected.air_garrison.map(|crew| crew.fire_index),
+            binary_frame,
+        )?)
+    } else {
+        None
+    };
     // Phobos TechnoClass_FireAt_BeforeTruelyFire (0x6FDDC0): an admitted shot
     // counts towards DiscardOn.Firing.Count, including the branches below
     // that launch no bullet.
@@ -2952,7 +2965,7 @@ pub(super) fn emit_admitted_fire(
             ),
         };
         if let Some((velocity, launch_speed)) = launch {
-            let (weapon_id, payload) = shot_phases::shot_payload(
+            let (weapon_id, mut payload) = shot_phases::shot_payload(
                 &mut world.substrate,
                 &mut world.interner,
                 rules,
@@ -2961,6 +2974,20 @@ pub(super) fn emit_admitted_fire(
                 prepared.as_deref(),
                 &head,
             );
+            if let Some(shooter) = tactical_shooter {
+                let roll = world.scenario_rng.next_range_u32_inclusive(0, 99);
+                tactical::aim(
+                    &world.substrate.entities,
+                    shooter,
+                    weapon,
+                    snap.target,
+                    (snap.pos_rx, snap.pos_ry),
+                    (target_rx, target_ry),
+                    binary_frame,
+                    roll,
+                    &mut payload.base_damage,
+                );
+            }
             let bullet = super::FiredBullet {
                 native_unique_id,
                 source_id: snap.stable_id,
@@ -3022,6 +3049,9 @@ pub(super) fn emit_admitted_fire(
         fireat_tail(world, rules, snap, weapon, None, effects);
         return None;
     };
+    let tactical_delay = tactical_shooter.map(|shooter| {
+        tactical::commit(&mut world.substrate.entities, shooter, weapon, snap.target, binary_frame)
+    });
     // The bullet the rest of FireAt reads: a plan's first, if any.
     let shot_bullet = match &planned {
         None => Some(bullet_id),
@@ -3200,6 +3230,14 @@ pub(super) fn emit_admitted_fire(
         next_index,
         rof_occupant,
     );
+
+    // A garrison rotates through independent magazines. A single empty
+    // position must not stop the other occupants from firing.
+    let rof = match tactical_delay {
+        Some(_) if is_garrison => rof,
+        Some(wait) => wait as i32,
+        None => rof,
+    };
 
     // `0x006FF274..0x006FF2CB`, all on the firer: the burst step around GetROF,
     // then the rearm (`+0x2EC`) with GetROF's value, which a berserk firer
@@ -4254,6 +4292,9 @@ pub(crate) fn tick_combat(
         ),
     }
 }
+
+#[cfg(all(test, tests_sim_combat_d_z))]
+mod tactical_tests;
 
 #[cfg(all(test, tests_sim_combat_d_z))]
 #[path = "house_firepower_tests.rs"]

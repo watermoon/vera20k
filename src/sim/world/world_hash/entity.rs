@@ -880,6 +880,10 @@ pub(super) fn hash_entity(
             0x36D8_u32.hash(hasher);
         }
         infantry.fear_level().hash(hasher);
+        if infantry.tactical != Default::default() {
+            b"infantry-tactical-v1".hash(hasher);
+            infantry.tactical.hash(hasher);
+        }
         infantry.is_prone().hash(hasher);
         // The idle-fidget countdown gates a scenario-RNG draw, so a
         // divergence here becomes a divergence of every later draw.
