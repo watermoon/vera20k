@@ -1784,6 +1784,17 @@ impl CommandRefusal {
     }
 }
 
+/// Patch one control without resetting an independent timer or distance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GarrisonOrder {
+    Range(u8),
+    Reaction(u8),
+    QuietSeconds(u32),
+    Permanent,
+    Resume,
+    Reset,
+}
+
 /// One gameplay command payload.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Command {
@@ -2086,6 +2097,7 @@ pub enum Command {
     /// Local campaign only. Pin the phase seen on the button press so a
     /// duplicate or late order cannot skip another stage. Append for saves.
     FinishDeployment { after_warning: bool },
+    Garrison { building: u64, order: GarrisonOrder },
 }
 
 impl Command {
@@ -2095,7 +2107,7 @@ impl Command {
             Self::Select { .. }
                 | Self::SetGameSpeed { .. }
                 | Self::AssignControlGroup { .. }
-                | Self::FinishDeployment { .. }
+                | Self::Garrison { .. } | Self::FinishDeployment { .. }
         )
     }
 
@@ -2142,7 +2154,7 @@ impl Command {
             | Self::SellWallAtCell { .. }
             | Self::ExitMatch
             | Self::SetGameSpeed { .. }
-            | Self::FinishDeployment { .. }
+            | Self::Garrison { .. } | Self::FinishDeployment { .. }
             | Self::PlaceProducedMobile { .. }
             | Self::Scatter { .. }
             | Self::TogglePrimaryFactory { .. }
@@ -2173,7 +2185,7 @@ impl Command {
             Self::Select { .. }
             | Self::AssignControlGroup { .. }
             | Self::SetGameSpeed { .. }
-            | Self::FinishDeployment { .. }
+            | Self::Garrison { .. } | Self::FinishDeployment { .. }
             | Self::MoveFlash { .. }
             | Self::CancelPaidSuperWeapon { .. } => false,
             Self::PlanningRecord { .. }

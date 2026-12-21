@@ -5,6 +5,7 @@ mod dispatches;
 mod field;
 mod journal;
 mod intel;
+pub mod garrison;
 
 use super::mission_progress::{Briefing, Condition, MissionProgress, Support, support};
 use super::world::PresentationMatch;
@@ -486,6 +487,7 @@ pub(crate) fn draw(
         if p.nav.enabled && p.triggered.is_none() {
             panel.field(viewport, view, p, dispatches, occupied);
             panel.radar(platform, renderer, screen, view, settings, p);
+            if p.nav.visit.is_none() { panel.garrison(viewport,view,p,cursor); }
         }
         panel.tracker(viewport, p, &duration, cursor);
         if let Some((kind, plate, ready)) = intro {

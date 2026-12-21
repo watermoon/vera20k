@@ -2037,6 +2037,7 @@ fn techno_ai_shell(
                         id,
                         &mut ctx.effects,
                     );
+                crate::sim::combat::garrison_orders::observe(sim,id,rules,None);
             }
             crate::sim::production::update_repair_and_power(
                 &mut sim.substrate,

@@ -3568,6 +3568,12 @@ impl RuleSet {
                 control_anims.hash(&mut hasher);
             }
         }
+        let posts = Self::by_upper_id(self.object_list.iter().filter_map(|object|
+            object.tactical_garrison.map(|settings| (&object.id, settings))));
+        if !posts.is_empty() {
+            b"tactical-garrison-v1".hash(&mut hasher);
+            posts.hash(&mut hasher);
+        }
         let tactical = Self::by_upper_id(self.weapon_entries().filter_map(|(id, weapon)| {
             weapon.tactical.map(|profile| (id, (profile, weapon.rof, weapon.burst)))
         }));

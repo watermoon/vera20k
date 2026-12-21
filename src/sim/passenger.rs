@@ -117,7 +117,7 @@ use crate::sim::world::{ConcealOutcome, FrameEffects, SimSoundEvent, Simulation,
 
 pub(crate) use vera20k_sim_world::sim::passenger_state::CarrierLink;
 pub use vera20k_sim_world::sim::passenger_state::{
-    BuildingOccupants, PassengerCargo, PassengerRole,
+    BuildingOccupants, GarrisonOrders, PassengerCargo, PassengerRole,
 };
 
 impl ObjectSubstrate {
@@ -1232,6 +1232,7 @@ pub fn add_garrison_occupant(
     let Some(count) = sim.substrate.attach_garrison_occupant(building_id, pax_id) else {
         return Ok(false);
     };
+    crate::sim::combat::garrison_orders::observe(sim,building_id,rules,Some(pax_id));
     // Ares 3.0 10017240 (hook 0x52297F): an occupier of another house
     // raids the building (sim::ares_garrison).
     if rules.ares_form() {

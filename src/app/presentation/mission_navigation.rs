@@ -339,6 +339,7 @@ pub struct Navigation {
     pub opening: Option<Opening>,
     pub details: bool,
     pub capture_release: bool,
+    pub garrison: super::mission_objectives::garrison::Editor,
 }
 /// Driven by the client clock after the map's first, uncovering frame.
 #[derive(Debug, Clone, Copy)]

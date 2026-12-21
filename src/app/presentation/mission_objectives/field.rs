@@ -60,7 +60,7 @@ fn site_clearance(id: usize, zoom: f32) -> i32 {
 fn active(p: MissionProgress, id: usize) -> bool {
     id < 2 || p.support == Some(Support::Active) || p.nav.focus() == Some(id)
 }
-fn pixel(cam: [f32; 2], zoom: f32, [x, y, z]: [i32; 3]) -> Point {
+pub(super) fn pixel(cam: [f32; 2], zoom: f32, [x, y, z]: [i32; 3]) -> Point {
     let (u, v) = absolute_leptons_to_screen(x, y, z);
     (
         ((u - cam[0]) * zoom).round() as i32,

@@ -251,7 +251,26 @@ pub(super) fn admit_attacker_fire<'r>(
     } else {
         None
     };
-    let (mut weapon_index, mut selected) = if let Some(saved_slot) = delayed_building_slot {
+    if is_garrison && obj.tactical_garrison.is_some()
+        && firer.passenger_role().occupants().orders.quiet(world.session.binary_frame()) {
+        return None;
+    }
+    if let Some(target)=snap.target.object_id().and_then(|id|world.substrate.entities.get(id))
+        && target.category()==EntityCategory::Structure
+        && let Some(ty)=world.interner.object_type(target.type_ref(),rules)
+        && super::garrison_orders::hidden(target,ty) {
+        return None;
+    }
+    let (mut weapon_index, mut selected) = if is_garrison && obj.tactical_garrison.is_some() {
+        let target = world.substrate.entities.get(snap.target.object_id()?)?;
+        let max = super::garrison_orders::reach(firer,obj,&world.substrate.entities,rules,&world.interner)?;
+        if super::garrison_orders::distance2(firer,target) > (i64::from(max)*256).pow(2) {
+            return None;
+        }
+        let port = super::garrison_orders::firing_port(firer,target,&world.substrate.entities,rules,
+            &world.interner,world.session.binary_frame())?;
+        (0, combat_weapon::selected_weapon(rules,0,port))
+    } else if let Some(saved_slot) = delayed_building_slot {
         let index = saved_slot.index();
         let selected = combat_weapon::resolve_weapon_index_against(
             rules,
@@ -3098,6 +3117,9 @@ pub(super) fn emit_admitted_fire(
     // Inviso bullet detonates later in its own AI (possibly this frame's
     // Logic tail, once its impact/fuse admits it).
     if is_garrison && let Some(building) = world.substrate.entities.get_mut(snap.stable_id) {
+        if obj.tactical_garrison.is_some_and(|cfg| cfg.detect_cells>0) {
+            building.passenger_role_mut().occupants_mut().orders.spotted=true;
+        }
         building
             .passenger_role_mut()
             .occupants_mut()

@@ -40,6 +40,7 @@ pub mod combat_aoe;
 pub mod damage_text;
 pub(crate) mod combat_targeting;
 pub mod combat_weapon;
+pub mod garrison_orders;
 pub(crate) mod crit;
 #[cfg(all(test, tests_sim_combat_a_c))]
 mod crit_tests;

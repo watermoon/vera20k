@@ -1616,6 +1616,12 @@ impl Simulation {
                     && Self::command_uses_frame_ingress(&command.payload, is_network)
             }) {
                 match &command.payload {
+                    Command::Garrison { building, order } => {
+                        if !is_network && !self.session.game_mode_nonzero()
+                            && self.session.current_house() == Some(owner) {
+                            crate::sim::combat::garrison_orders::issue(self, rules, *building, *order);
+                        }
+                    }
                     Command::FinishDeployment { after_warning } => {
                         if !is_network
                             && !self.session.game_mode_nonzero()

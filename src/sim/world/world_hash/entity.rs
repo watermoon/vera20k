@@ -1030,6 +1030,10 @@ pub(super) fn hash_entity(
         occupants.count().hash(hasher);
         occupants.ids().hash(hasher);
         occupants.fire_index().hash(hasher);
+        if occupants.orders != Default::default() {
+            b"garrison-orders-v1".hash(hasher);
+            occupants.orders.hash(hasher);
+        }
     }
     // Spawn-manager pool: slot states, timers and targets are
     // deterministic sim state that no other field covers. (Native

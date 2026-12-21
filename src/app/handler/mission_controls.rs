@@ -33,6 +33,64 @@ pub(super) fn consume(state: &mut AppState, event: &WindowEvent) -> bool {
             ..
         }
     );
+    let cancel = matches!(event,WindowEvent::Focused(false)|WindowEvent::Resized(_));
+    let escape = matches!(event,WindowEvent::KeyboardInput{event:key,is_synthetic:false,..}
+        if key.state.is_pressed() && !key.repeat && key.physical_key==PhysicalKey::Code(KeyCode::Escape));
+    if cancel || p.nav.details || p.nav.visit.is_some() || p.triggered.is_some() {
+        if let Some(progress)=m.match_presentation.effects_mut().mission_progress.as_mut(){
+            progress.nav.garrison.drag=None;
+            if cancel {progress.nav.capture_release=false;}
+        }
+    } else if m.live_network.is_none() && (left || release || escape || p.nav.garrison.drag.is_some()
+        || matches!(event,WindowEvent::MouseInput{..}|WindowEvent::MouseWheel{..})) {
+        use crate::app::presentation::mission_objectives::garrison;
+        let (x,y,w,h)=crate::app::input::camera::tactical_viewport_px(
+            &state.platform,&state.renderer,screen,m.match_presentation.sidebar_layout_spec(),&state.settings);
+        let view=[x as i32,y as i32,w as i32,h as i32];
+        if let Some((info,mut editor,b))=garrison::selected(&m.sim_runtime,p.nav.garrison,view,
+            [m.input.camera_x(),m.input.camera_y()],m.input.zoom_level(),p.support.is_some()){
+            if editor.drag.is_some() && let WindowEvent::CursorMoved{position,..}=event {
+                crate::app::state::set_cursor_from_window(&state.platform,&state.renderer,screen,
+                    &mut m.input,position.x as f32,position.y as f32);
+            }
+            let (cx,cy)=m.input.cursor_position();
+            let point=(cx as i32,cy as i32);
+            let over=nav::inside(b.bounds,point);
+            let mut consumed=true;
+            let mut order=None;
+            if escape {consumed=editor.cancel();}
+            else if release && editor.drag.is_some(){order=editor.release();}
+            else if editor.drag.is_some() && matches!(event,WindowEvent::CursorMoved{..}){
+                editor.slide(b,point.0,info.maximum);
+            }
+            else if over && left {order=editor.press(b,point,info.limit,info.maximum);}
+            else if over && let WindowEvent::MouseWheel{delta,..}=event{
+                let d=match delta{
+                    super::MouseScrollDelta::LineDelta(_,y)=>*y,
+                    super::MouseScrollDelta::PixelDelta(p)=>p.y as f32/30.,
+                };
+                editor.wheel(d.round() as i32);
+            }
+            else {consumed=over && matches!(event,WindowEvent::MouseInput{state:ElementState::Pressed,..});}
+            if consumed {
+                if let Some(progress)=m.match_presentation.effects_mut().mission_progress.as_mut(){
+                    progress.nav.garrison=editor;
+                    if left || release {progress.nav.capture_release=left;}
+                }
+                if let Some(order)=order
+                    && let Some(owner)=crate::app::input::commands::preferred_local_owner_name(&m.sim_runtime){
+                    let _=crate::app::input::commands::try_schedule_command(&mut m.sim_runtime,
+                        &m.match_diagnostics,None,&owner,
+                        crate::sim::command::Command::Garrison{building:info.id,order});
+                }
+                state.platform.window.request_redraw();
+                return true;
+            }
+        } else if p.nav.garrison.drag.is_some()
+            && let Some(progress)=m.match_presentation.effects_mut().mission_progress.as_mut(){
+            progress.nav.garrison.drag=None;
+        }
+    }
     if release && p.nav.capture_release {
         if let Some(p) = m.match_presentation.effects_mut().mission_progress.as_mut() {
             p.nav.capture_release = false;

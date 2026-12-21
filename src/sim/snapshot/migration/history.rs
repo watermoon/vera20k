@@ -1122,6 +1122,12 @@ const HISTORY: &[Writer] = &[
         after: &[0xDD91_24B1],
         adds: &[Fields("InfantryRuntime", &["tactical"])],
     },
+    // Existing occupations have no overrides, timer or shared intelligence.
+    Writer {
+        layout: 0xDF67_FAD7,
+        after: &[0x8E74_9CE5],
+        adds: &[Fields("BuildingOccupants", &["orders"]), Variant("Command", "Garrison")],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

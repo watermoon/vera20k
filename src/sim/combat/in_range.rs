@@ -505,6 +505,11 @@ fn occupied_range_leptons(
         return None;
     }
     let obj = interner.object_type(attacker.type_ref(), rules)?;
+    if obj.tactical_garrison.is_some() && combat_weapon::is_occupied(attacker, obj)
+        && let Some(cells) = super::garrison_orders::reach(attacker, obj, entities?, rules, interner)
+    {
+        return Some(i64::from(cells) * 256);
+    }
     combat_weapon::is_occupied(attacker, obj).then(|| {
         i64::from(combat_weapon::occupied_reach_leptons_upgraded(
             attacker, obj, rules, entities,

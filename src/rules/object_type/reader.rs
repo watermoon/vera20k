@@ -1772,6 +1772,18 @@ impl ObjectType {
             crate_beneath_is_money: category == ObjectCategory::Building
                 && section.read_bool("CrateBeneathIsMoney", false),
             can_occupy_fire: section.read_bool("CanOccupyFire", false),
+            tactical_garrison: (category == ObjectCategory::Building
+                && section.read_bool("CanBeOccupied", false)
+                && section.read_bool("CanOccupyFire", false)
+                && section.read_bool("Tactical.Garrison", false)).then(|| super::GarrisonPolicy {
+                    limit: u8::try_from(section.read_int("Tactical.FireLimit", 0)).ok().filter(|n| *n > 0),
+                    reaction: match section.read_name("Tactical.Reaction", 32) {
+                        Some(s) if s.eq_ignore_ascii_case("Never") => 1,
+                        Some(s) if s.eq_ignore_ascii_case("Detected") => 2,
+                        _ => 0,
+                    },
+                    detect_cells: section.read_int("Tactical.DetectionCells", 0).clamp(0, 255) as u8,
+                }),
             // Decided by the RuleSet at load.
             ra2_occupy_fire: false,
             show_occupant_pips: section.read_bool("ShowOccupantPips", true),

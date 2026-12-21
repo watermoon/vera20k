@@ -574,7 +574,12 @@ pub(super) fn commit_receiver_health(
             .entities
             .health_mut(target_id)
             .expect("represented receive target");
+        let before = health.current();
         let mut calls = super::object_health::commit(&mut hit, health, &facts);
+        if health.current() < before && let Some(cfg)=target.ty.tactical_garrison
+            && let Some(house)=world.substrate.entities.get_mut(target_id) {
+            house.passenger_role_mut().occupants_mut().orders.react(cfg.reaction,0,world.session.binary_frame());
+        }
         packet = hit.packet();
         let damaged = execute_world_callbacks && packet > 0;
         if damaged {

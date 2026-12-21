@@ -565,7 +565,7 @@ fn resolve_command_subject<'a>(
         | Command::RemovePlayer { .. }
         | Command::LiveGameSpeed { .. }
         | Command::SetGameSpeed { .. }
-        | Command::FinishDeployment { .. }
+        | Command::Garrison { .. } | Command::FinishDeployment { .. }
         | Command::OpenOptions
         | Command::SetLatencyFudge { .. }
         | Command::Cheer

@@ -838,6 +838,9 @@ fn scan_radius_cells(
     interner: &StringInterner,
 ) -> i32 {
     if is_occupied(scanner, obj) {
+        if let Some(cells) = super::garrison_orders::reach(scanner, obj, entities, rules, interner) {
+            return cells + 1;
+        }
         return occupied_reach_cells_upgraded(scanner, obj, rules, Some(entities)).wrapping_add(1);
     }
     match range {
@@ -4580,6 +4583,12 @@ fn evaluate_candidate(
         && !candidate.seldom.discovery.discovered_by_current_house()
         && candidate.category() != EntityCategory::Aircraft
     {
+        return None;
+    }
+
+    if super::garrison_orders::hidden(candidate,candidate_obj)
+        || (ctx.attacker_obj.tactical_garrison.is_some()
+            && ctx.scanner.passenger_role().occupants().orders.quiet(ctx.fire_world.map_or(0, |w| w.binary_frame()))) {
         return None;
     }
 

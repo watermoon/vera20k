@@ -838,6 +838,13 @@ fn entity_status_pips_drawable(
         return false;
     };
     let object = rules.and_then(|rules| sim.interner().object_type(entity.type_ref(), rules));
+    if current_house_id!=entity.owner()
+        && object.is_some_and(|ty| ty.tactical_garrison.is_some())
+        && !sim.house_alliances().is_allied(sim.interner(),entity.owner(),current_house_id)
+        && let Some(post)=sim.entities().get(entity.stable_id())
+        && object.is_some_and(|ty| crate::sim::combat::garrison_orders::hidden(post,ty)) {
+        return false;
+    }
     let permanent = object.is_some_and(|object| object.health_bar_permanent());
     if object.is_some_and(|object| object.health_bar_hide()) {
         return false;

@@ -1761,7 +1761,7 @@ impl Simulation {
             // Offline game-speed transitions are consumed at master-frame
             // ingress so early authoritative animation work sees the new rate.
             // Reaching the ordinary EventClass-shaped tail must not apply one.
-            Command::SetGameSpeed { .. } | Command::FinishDeployment { .. } => {
+            Command::SetGameSpeed { .. } | Command::Garrison { .. } | Command::FinishDeployment { .. } => {
                 Err(CommandRefusal::Other)
             }
             // 0x0D (type 13, `0x004C794B`) stores the setting at the

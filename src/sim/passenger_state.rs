@@ -269,6 +269,35 @@ impl PassengerCargo {
     }
 }
 
+/// Orders belong to this occupation only. None means use the authored default.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct GarrisonOrders {
+    pub limit: Option<u8>,
+    pub reaction: Option<u8>,
+    pub until: Option<u32>,
+    pub permanent: bool,
+    pub spotted: bool,
+}
+impl GarrisonOrders {
+    /// An exceptional response releases the whole post, including any authored cap.
+    pub fn react(&mut self, default:u8, event:u8, now:u32) {
+        if event==2 {self.spotted=true;}
+        if self.quiet(now) && self.reaction.unwrap_or(default)==event {
+            self.permanent=false;
+            self.until=None;
+            self.limit=Some(u8::MAX);
+        }
+    }
+
+    pub fn seconds_left(self, now: u32) -> u32 {
+        let frames = self.until.map_or(0, |end| (end.wrapping_sub(now) as i32).max(0) as u32);
+        frames.div_ceil(crate::util::fixed_math::RA2_LOGIC_FRAMES_PER_SECOND)
+    }
+    pub fn quiet(self, now: u32) -> bool {
+        self.permanent || self.seconds_left(now) > 0
+    }
+}
+
 /// BuildingClass's independent append-order Occupants vector (+684/+688/+694)
 /// and signed DWORD firing cursor (+69C). BuildingCtor43B8DC..43B907 creates
 /// this empty state independently of CanBeOccupied/MaxNumberOccupants/Cargo.
@@ -276,6 +305,8 @@ impl PassengerCargo {
 pub struct BuildingOccupants {
     ids: Vec<u64>,
     fire_index: i32,
+    #[serde(default)]
+    pub orders: GarrisonOrders,
 }
 
 impl BuildingOccupants {
@@ -318,12 +349,15 @@ impl BuildingOccupants {
     }
     pub fn clear(&mut self) {
         self.ids.clear();
+        self.orders = GarrisonOrders::default();
         self.reset_fire_index();
     }
     /// Ares 3.0 doTraverseTo (`100130E0`): `Occupants.RemoveItem(0)`, the
     /// head shifted out without changing +69C.
     pub fn remove_head(&mut self) -> Option<u64> {
-        (!self.ids.is_empty()).then(|| self.ids.remove(0))
+        let head = (!self.ids.is_empty()).then(|| self.ids.remove(0));
+        if self.ids.is_empty() { self.orders = GarrisonOrders::default(); }
+        head
     }
     /// BuildingPointerExpired44EAC0..44EB02 removes the first matching
     /// vector entry by shifting, without changing +69C or the rider's link,
@@ -332,6 +366,7 @@ impl BuildingOccupants {
     pub fn remove_expired(&mut self, id: u64) {
         if let Some(index) = self.ids.iter().position(|&entry| entry == id) {
             self.ids.remove(index);
+            if self.ids.is_empty() { self.orders = GarrisonOrders::default(); }
         }
     }
     #[cfg(any(test, feature = "test-support"))]

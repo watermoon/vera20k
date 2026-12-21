@@ -594,6 +594,13 @@ pub struct BarrelVoxelOffsets {
     pub building_pivot: [i32; 3],
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct GarrisonPolicy {
+    pub limit: Option<u8>,
+    pub reaction: u8,
+    pub detect_cells: u8,
+}
+
 /// A game object definition parsed from a rules.ini section.
 ///
 /// Fields use sensible defaults when the INI key is absent, matching
@@ -2570,6 +2577,8 @@ pub struct ObjectType {
     /// Parsed from `CanOccupyFire=yes` in rules.ini. Building must also
     /// have `CanBeOccupied=yes` and at least one occupant for fire to occur.
     pub can_occupy_fire: bool,
+    /// Optional ground garrison control. Legacy buildings keep the global range.
+    pub tactical_garrison: Option<GarrisonPolicy>,
     /// VERA RA2 Mode: original Red Alert 2 has no `CanOccupyFire=`, so a
     /// `CanBeOccupied=` building's occupants fire without it. Derived from
     /// [`RuleSet::ra2`](crate::rules::ruleset::RuleSet::ra2) by the RuleSet
