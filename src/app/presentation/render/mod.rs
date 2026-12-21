@@ -1920,7 +1920,8 @@ fn upload_to_gpu(
     {
         let effects = state.match_state.match_presentation.effects_mut();
         let pictures = &mut effects.mission_pictures;
-        let name = kind.image();
+        let name = state.strings.table().and_then(|table| table.get(kind.picture_key()))
+            .unwrap_or_else(|| kind.image());
         if pictures.picture(name).is_none() {
             pictures.ask(&state.renderer.gpu, &state.renderer.batch_renderer, assets, [name.to_owned()]);
         }

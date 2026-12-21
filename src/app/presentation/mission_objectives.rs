@@ -1,4 +1,4 @@
-//! Opt-in briefing and live objectives for the Wanping timed defence.
+//! Opt-in briefing and live objectives for timed defence scenarios.
 
 use super::mission_navigation::{self as nav, Area, Book, BoxPx, Point};
 mod dispatches;
@@ -16,7 +16,7 @@ use crate::ui::game_screen::GameScreen;
 
 // Wave 01 is authored as TeamType 04000000. Read the live team on the
 // committed frame, never from a presentation snapshot with a dormant roster.
-fn wave_target(sim: &Simulation, wave: u8) -> Option<[i32; 3]> {
+fn wave_target(sim: &Simulation, wave: u8, priority: Option<crate::sim::intern::InternedId>) -> Option<[i32; 3]> {
     let viewer = sim.session().active_player_view_house()?;
     let expected = 0x0400_0000 + u32::from(wave.checked_sub(1)?);
     let team = sim.team_script_vm().teams_in_order().find(|t| {
@@ -40,7 +40,7 @@ fn wave_target(sim: &Simulation, wave: u8) -> Option<[i32; 3]> {
         let z = pos.exact_z_leptons().or_else(|| {
             sim.trigger_cell_coord((cell.0 as i16, cell.1 as i16)).map(|c| c[2])
         })?;
-        let gunner = sim.interner().resolve(entity.type_ref()).eq_ignore_ascii_case("IJMG");
+        let gunner = Some(entity.type_ref()) == priority;
         Some((gunner, [x, y, z]))
     }).min_by_key(|(gunner, _)| !gunner).map(|(_, coord)| coord)
 }
@@ -53,7 +53,7 @@ impl MissionProgress {
             || !session
                 .map_name()
                 .eq_ignore_ascii_case(strings.table()?.get("KW:OBJECTIVES")?)
-            || sim.interner().resolve(session.current_house()?) != "NRA29"
+            || !sim.trigger_runtime().deployment_owner(sim.interner().resolve(session.current_house()?))
         {
             return None;
         }
@@ -68,6 +68,15 @@ impl MissionProgress {
             return None;
         }
         let mut p = Self::new(timer as u32, 0);
+        let labels = strings.table()?;
+        if let Some(sites) = labels.get("KW:DEFENCE") {
+            p.nav.plan = nav::DefencePlan::parse(
+                sites,
+                labels.get("KW:WARNINGS")?,
+                labels.get("KW:INTRO_WAVES")?,
+            )?;
+        }
+        p.nav.priority_unit = sim.interner().get(labels.get("KW:PRIORITY_UNIT").unwrap_or("IJMG"));
         p.waiting = false; // Only a fresh map load arms the start button.
         p.refresh(sim);
         p.nav.enabled = strings.table()?.get("KW:DETAILS").is_some();
@@ -80,10 +89,10 @@ impl MissionProgress {
         }
         if p.nav.enabled {
             p.nav.bridgehead = session
-                .waypoint_cell(22)
+                .waypoint_cell(p.nav.plan.home)
                 .and_then(|cell| sim.trigger_cell_coord(cell));
             // Capture actual CellTags before a one-shot trigger consumes them.
-            p.nav.sites = nav::WAYPOINTS.map(|wp| {
+            p.nav.sites = p.nav.plan.sites.map(|wp| {
                 let center = session.waypoint_cell(wp)?;
                 let terrain = sim.resolved_terrain()?;
                 let tag = |cell| {
@@ -93,7 +102,7 @@ impl MissionProgress {
                 let slot = tag(center)?;
                 Some(Area::read(
                     sim.trigger_cell_coord(center)?,
-                    if wp == 54 { 2 } else { 1 },
+                    2,
                     |x, y| tag((x, y)) == Some(slot),
                 ))
             });
@@ -120,7 +129,7 @@ impl MissionProgress {
             return;
         };
         if let Some(signal) = self.nav.signal.as_mut() {
-            let actor = signal.wave.and_then(|wave| wave_target(sim, wave));
+            let actor = signal.wave.and_then(|wave| wave_target(sim, wave, self.nav.priority_unit));
             let site = sim.session().waypoint_cell(signal.waypoint)
                 .and_then(|cell| sim.trigger_cell_coord(cell));
             if !signal.update(actor, site) {

@@ -38,7 +38,7 @@ impl EntryReport {
         use crate::sim::trigger_runtime::TriggerEffect;
         if self.0.is_none() && let Some(index) = effects.iter().position(|effect| {
             matches!(effect, TriggerEffect::LocalizedMessage { csf_label }
-                if super::mission_navigation::Signal::report(csf_label).is_some_and(|(_, visit)| visit))
+                if csf_label.strip_prefix("KW:MAJOR").and_then(super::mission_navigation::wave_entry).is_some())
         }) && let TriggerEffect::LocalizedMessage { csf_label } = effects.remove(index) {
             self.0 = Some((tick.saturating_add(12), csf_label));
         }
@@ -120,25 +120,25 @@ impl MissionProgress {
         if self.nav.visit.is_none() && self.paused() {
             return false;
         }
-        use super::mission_navigation::{Intel, Visit};
-        let intro = match (self.nav.introductions, key) {
-            (true, "KW:MAJOR01_65") => Some(Intel::Rifle),
-            (true, "KW:MAJOR05_62") => Some(Intel::Gun),
-            _ => None,
-        };
+        use super::mission_navigation::Visit;
+        let plan = self.nav.plan;
+        let mut intro = None;
         let waypoint = match key {
-            "KW:RAIL" | "KW:HELD" | "KW:RAILEND" => 54,
+            "KW:RAIL" | "KW:HELD" | "KW:RAILEND" => plan.sites[2],
             _ => {
-                let Some((signal, visit)) = super::mission_navigation::Signal::report(key) else {
+                let Some((signal, visit)) = super::mission_navigation::Signal::from_plan(key, plan) else {
                     return false;
                 };
                 log::info!("Mission signal report={key} visit={visit}");
                 // A regular update must not displace a tour already in progress.
-                if visit || self.nav.visit.is_none_or(|v| v.waypoint == 54) {
+                if visit || self.nav.visit.is_none_or(|v| v.waypoint == plan.sites[2]) {
                     self.nav.signal = Some(signal);
                 }
                 if !visit {
                     return false;
+                }
+                if self.nav.introductions {
+                    intro = signal.wave.and_then(|wave| plan.intel(wave));
                 }
                 signal.waypoint
             }
@@ -185,7 +185,7 @@ impl MissionProgress {
         // Never derive a result from a rounded clock or the set of on-map units.
         if let Some(left) = frames {
             self.remaining = (left.max(0) as u32).div_ceil(15);
-            // Timer initialization and map reveal share KW01's opening trigger.
+            // Timer initialization and map reveal share the opening trigger.
             // Before it commits the battlefield is still covered by shroud.
             if let Some(opening) = self.nav.opening.as_mut() {
                 opening.map_ready();
@@ -256,6 +256,15 @@ mod tests {
         assert!(p.nav.signal.is_none());
         assert!(!p.visit_report("KW:EAST", (0., 0.)));
         assert_eq!(p.triggered, Some(Condition::Gate));
+    }
+
+    #[test]
+    fn malformed_major_label_does_not_delay_unrelated_messages() {
+        use crate::sim::trigger_runtime::TriggerEffect;
+        let mut queue = EntryReport::default();
+        let mut effects = vec![TriggerEffect::LocalizedMessage { csf_label: "KW:MAJOR_TITLE".into() }];
+        queue.stage(1, &mut effects);
+        assert_eq!(effects.len(), 1);
     }
 
     #[test]

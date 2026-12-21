@@ -1620,8 +1620,7 @@ impl Simulation {
                         if !is_network
                             && !self.session.game_mode_nonzero()
                             && self.session.current_house() == Some(owner)
-                            && self.session.map_name().eq_ignore_ascii_case("KW01.MAP")
-                            && self.interner.resolve(owner) == "NRA29"
+                            && self.trigger_runtime.deployment_owner(self.interner.resolve(owner))
                         {
                             self.advance_deployment(*after_warning);
                         }

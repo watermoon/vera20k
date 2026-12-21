@@ -8,6 +8,41 @@ const COLOURS: [Color; 3] = [[123, 255, 203], [142, 219, 255], [255, 213, 106]];
 const NUMBERS: [&str; 3] = ["1", "2", "3"];
 const TITLES: [&str; 3] = ["KW:SITE1", "KW:SITE2", "KW:SITE3"];
 
+// Pre-metadata maps used a fixed set of anchors. An explicit "-" disables a layer.
+const LEGACY_WATERWAYS: &str = "KW:RIVER,179,203,0,-2/178,214,0,-2/179,199,0,-2/180,231,0,-2/177,171,0,-2/186,256,0,-2|\
+    KW:CREEK,152,203,0,-2/151,215,0,-2/150,221,0,-2/148,185,0,-2";
+const LEGACY_PLACES: &str = "KW:PLACE24,24,0,0,0,1,0|KW:PLACE26,26,0,0,0,0,1|KW:PLACE39,39,0,0,0,0,0|\
+    KW:PLACE40,40,0,0,0,1,0|KW:PLACE41,41,0,0,0,1,0|KW:PLACE42,42,0,0,104,0,0|KW:PLACE43,43,0,0,0,0,0|\
+    KW:PLACE54,54,0,0,0,0,0|KW:PLACE21,21,0,0,0,0,0|KW:PLACE22,22,0,0,0,0,0|KW:SAND,0,149,169,0,1,0";
+
+fn integers<const N: usize>(row: &str) -> Option<[i32; N]> {
+    let mut result = [0; N];
+    let mut fields = row.split(',');
+    for v in &mut result {
+        *v = fields.next()?.parse().ok()?;
+    }
+    fields.next().is_none().then_some(result)
+}
+
+fn place(row: &str) -> Option<(&str, [i32; 6])> {
+    let (key, data) = row.split_once(',')?;
+    let values = integers(data)?;
+    match values {
+        [0, 1..=399, 1..=399, 0..=4096, 0..=1, 0..=1]
+        | [1..=999, 0, 0, 0..=4096, 0..=1, 0..=1] => Some((key, values)),
+        _ => None,
+    }
+}
+
+fn span(row: &str) -> Option<[i32; 4]> {
+    let values = integers(row)?;
+    match values {
+        [_, _, 0, 0] => None,
+        [1..=399, 1..=399, -16..=16, -16..=16] => Some(values),
+        _ => None,
+    }
+}
+
 fn fits(view: BoxPx, b: BoxPx) -> bool {
     nav::inside(view, (b[0], b[1])) && nav::inside(view, (b[0] + b[2] - 1, b[1] + b[3] - 1))
 }
@@ -297,34 +332,15 @@ impl Panel<'_> {
         // An entire word travels together. Try spans on either side of a crossing, never
         // scatter isolated characters on the bank or write through a plaque.
         let font = (23. * zoom.clamp(0.8, 1.3)).round() as i32;
-        for (key, spans) in [
-            (
-                "KW:RIVER",
-                &[
-                    (179, 203, 0, -2),
-                    (178, 214, 0, -2),
-                    (179, 199, 0, -2),
-                    (180, 231, 0, -2),
-                    (177, 171, 0, -2),
-                    (186, 256, 0, -2),
-                ][..],
-            ),
-            (
-                "KW:CREEK",
-                &[
-                    (152, 203, 0, -2),
-                    (151, 215, 0, -2),
-                    (150, 221, 0, -2),
-                    (148, 185, 0, -2),
-                ][..],
-            ),
-        ] {
+        let labels = self.strings.table();
+        let rivers = labels.and_then(|t| t.get("KW:WATERWAYS")).unwrap_or(LEGACY_WATERWAYS);
+        for (key, spans) in rivers.split('|').filter_map(|item| item.split_once(',')) {
             let label = self.strings.text(key);
             let count = label.chars().count() as i32;
             if !(1..=8).contains(&count) {
                 continue;
             }
-            for &(x, y, dx, dy) in spans {
+            for [x, y, dx, dy] in spans.split('/').filter_map(span) {
                 let first = screen(x, y);
                 let last = screen(x + (count - 1) * dx, y + (count - 1) * dy);
                 let w = font + 6;
@@ -349,12 +365,12 @@ impl Panel<'_> {
                 break;
             }
         }
-        let mut name_at = |coord: [i32; 3], key: &str, major: bool| {
+        let mut name_at = |coord: [i32; 3], key: &str, major: bool, tower: bool| {
             let point = pixel(cam, zoom, coord);
             if !nav::inside(view, point) || (!major && zoom < 0.57) {
                 return;
             }
-            if key == "KW:PLACE26" {
+            if tower {
                 used.push(tower_bounds(point, zoom));
             }
             let label = self.strings.text(key);
@@ -373,34 +389,19 @@ impl Panel<'_> {
                 used.push(rect);
             }
         };
-        for (wp, key) in [
-            (24, "KW:PLACE24"),
-            (26, "KW:PLACE26"),
-            (39, "KW:PLACE39"),
-            (40, "KW:PLACE40"),
-            (41, "KW:PLACE41"),
-            (42, "KW:PLACE42"),
-            (43, "KW:PLACE43"),
-            (54, "KW:PLACE54"),
-            (21, "KW:PLACE21"),
-            (22, "KW:PLACE22"),
-        ] {
-            if wp == 54 && active(p, 2) {
-                continue;
-            }
-            if let Some((x, y)) = sim.session().waypoint_cell(wp) {
-                name_at(
-                    [
-                        i32::from(x) * 256 + 128,
-                        i32::from(y) * 256 + 128,
-                        if wp == 42 { 104 } else { 0 },
-                    ],
-                    key,
-                    wp == 24 || wp == 40 || wp == 41,
-                );
-            }
+        let places = labels.and_then(|t| t.get("KW:PLACES")).unwrap_or(LEGACY_PLACES);
+        for (key, [wp, x, y, z, major, tower]) in places.split('|').filter_map(place) {
+            let (x, y) = if wp == 0 {
+                (x, y)
+            } else {
+                if wp == p.nav.plan.sites[2] && active(p, 2) {
+                    continue;
+                }
+                let Some((x, y)) = sim.session().waypoint_cell(wp) else { continue };
+                (i32::from(x), i32::from(y))
+            };
+            name_at([x * 256 + 128, y * 256 + 128, z], key, major == 1, tower == 1);
         }
-        name_at([149 * 256 + 128, 169 * 256 + 128, 0], "KW:SAND", true);
     }
 
     pub(super) fn radar(
@@ -586,6 +587,18 @@ mod map_label_tests {
             assert_eq!(site_clearance(0, zoom), (45. * zoom).round() as i32);
             assert_eq!(site_clearance(2, zoom), (75. * zoom).round() as i32);
         }
+    }
+
+    #[test]
+    fn map_labels_validate_bounds_and_flags() {
+        assert_eq!(place("KW:TOWN,13,0,0,25,1,0"), Some(("KW:TOWN", [13, 0, 0, 25, 1, 0])));
+        assert_eq!(place("KW:FIELD,0,122,241,0,0,0").unwrap().1[2], 241);
+        assert!(place("KW:TOWN,1,0,0,0,3,0").is_none());
+        assert!(place("KW:TOWN,0,-2,222,0,0,0").is_none());
+        assert!(place("KW:TOWN,0,122,241,0,0").is_none());
+        assert_eq!(span("100,80,-2,1"), Some([100, 80, -2, 1]));
+        assert!(span("100,80,0,0").is_none());
+        assert!(span("100,80,0,2147483647").is_none());
     }
 
     #[test]

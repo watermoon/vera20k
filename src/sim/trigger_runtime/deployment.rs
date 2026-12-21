@@ -1,4 +1,4 @@
-//! KW01: move only the scripted countdown and one-shot event 13 deadlines.
+//! Timed defence: move only the scripted countdown and one-shot event 13 deadlines.
 //! Units, orders, cooldowns and the simulation frame are never fast-forwarded.
 use super::{LOGICAL_FRAMES_PER_SECOND, TriggerRuntime};
 use crate::sim::scenario_session::ScenarioTimerAction;
@@ -8,6 +8,19 @@ const WARNING: &str = "01000003";
 const FIRST_WAVE: &str = "01000014";
 
 impl TriggerRuntime {
+    /// Opt in through the scenario's opening actions and their actual owner.
+    /// A coincidentally numbered timer on an ordinary map is not sufficient.
+    pub fn deployment_owner(&self, player: &str) -> bool {
+        self.tables().trigger_types.iter().any(|opening| {
+            opening.id == "01000001"
+                && opening.owner.as_deref() == Some(player)
+                && opening.actions.iter().any(|a| a.entry.kind == 27)
+                && opening.actions.iter().any(|a| {
+                    a.entry.kind == 11 && a.entry.csf_label() == "KW:START"
+                })
+        })
+    }
+
     /// Read deadlines from the authored map, even after the warning fires.
     pub fn deployment_times(&self) -> Option<(u32, u32)> {
         let seconds = |id: &str| {
@@ -140,6 +153,16 @@ mod tests {
             .into_iter()
             .find(|view| view.trigger_id == id && view.enabled)
             .and_then(|view| view.timer_remaining_frames)
+    }
+
+    #[test]
+    fn deployment_requires_a_matching_timed_defence_and_player() {
+        let (mut sim, rules, _, _) = event_ingress_fixture();
+        let map = "[Triggers]\n01000001=Country0,<none>,Start,0,1,1,1,0\n[Actions]\n01000001=2,27,0,901,0,0,0,0,A,11,4,KW:START,0,0,0,0,A\n";
+        install_event_ingress_map(&mut sim, &rules, map);
+        assert!(sim.trigger_runtime.deployment_owner("Country0"));
+        assert!(!sim.trigger_runtime.deployment_owner("Country1"));
+        assert!(!fixture().trigger_runtime.deployment_owner("Country0"));
     }
 
     #[test]

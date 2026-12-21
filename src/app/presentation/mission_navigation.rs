@@ -1,7 +1,63 @@
 //! Navigation is local presentation state. No commands are sent to units.
 pub type BoxPx = [i32; 4];
 pub type Point = (i32, i32);
-pub const WAYPOINTS: [i32; 3] = [64, 23, 54];
+
+/// Scenario metadata is read once alongside the mission timer. The defaults
+/// keep older mods (which shipped without any of these fields) playable.
+#[derive(Clone, Copy, Debug)]
+pub struct DefencePlan {
+    pub home: i32,
+    pub sites: [i32; 3],
+    pub warnings: [i32; 4],
+    intros: [u8; 2],
+    legacy: bool,
+}
+
+impl Default for DefencePlan {
+    fn default() -> Self {
+        Self {
+            home: 22,
+            sites: [64, 23, 54],
+            warnings: [65, 63, 23, 64],
+            intros: [1, 5],
+            legacy: true,
+        }
+    }
+}
+
+fn waypoint(s: &str) -> Option<i32> {
+    if s.is_empty() || s.len() > 3 || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    s.parse().ok()
+}
+
+impl DefencePlan {
+    pub fn parse(sites: &str, warnings: &str, intros: &str) -> Option<Self> {
+        fn points<const N: usize>(list: &str) -> Option<[i32; N]> {
+            list.split(',').map(waypoint).collect::<Option<Vec<_>>>()?.try_into().ok()
+        }
+        let [home, a, b, c] = points(sites)?;
+        let [rifle, gun] = points(intros)?;
+        if rifle > 99 || gun > 99 || (rifle != 0 && rifle == gun) {
+            return None;
+        }
+        Some(Self {
+            home,
+            sites: [a, b, c],
+            warnings: points(warnings)?,
+            intros: [rifle as u8, gun as u8],
+            legacy: false,
+        })
+    }
+
+    pub fn intel(self, wave: u8) -> Option<Intel> {
+        if wave == 0 {
+            return None;
+        }
+        self.intros.iter().position(|&w| w == wave).map(|i| [Intel::Rifle, Intel::Gun][i])
+    }
+}
 
 /// One presentation-only round trip. No simulation tick is needed to advance it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,6 +76,14 @@ pub enum Intel {
 }
 
 impl Intel {
+    pub fn picture_key(self) -> &'static str {
+        match self {
+            Self::Guard => "KW:ART_GUARD",
+            Self::Rifle => "KW:ART_RIFLE",
+            Self::Gun => "KW:ART_GUN",
+        }
+    }
+
     pub fn image(self) -> &'static str {
         match self {
             Self::Guard => "kwguard.png",
@@ -212,13 +276,23 @@ pub struct Signal {
     frames: u8,
 }
 
+pub(super) fn wave_entry(label: &str) -> Option<(u8, i32)> {
+    let (number, entry) = label.split_once('_')?;
+    if number.len() != 2 || !number.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let wave = number.parse::<u8>().ok().filter(|&n| n > 0)?;
+    let waypoint = waypoint(entry)?;
+    Some((wave, waypoint))
+}
+
 impl Signal {
-    pub fn report(key: &str) -> Option<(Self, bool)> {
+    pub fn from_plan(key: &str, plan: DefencePlan) -> Option<(Self, bool)> {
         let (waypoint, wave, visit) = match key {
-            "KW:EAST" => (65, None, false),
-            "KW:BANK" => (63, None, false),
-            "KW:WEST" => (23, None, false),
-            "KW:LAST" => (64, None, false),
+            "KW:EAST" => (plan.warnings[0], None, false),
+            "KW:BANK" => (plan.warnings[1], None, false),
+            "KW:WEST" => (plan.warnings[2], None, false),
+            "KW:LAST" => (plan.warnings[3], None, false),
             _ => {
                 // The map, not the entrance or a timer, marks a batch leader.
                 let (label, visit) = if let Some(s) = key.strip_prefix("KW:MAJOR") {
@@ -226,17 +300,10 @@ impl Signal {
                 } else {
                     (key.strip_prefix("KW:WAVE")?, false)
                 };
-                let (number, entry) = label.split_once('_')?;
-                if number.len() != 2 || !number.bytes().all(|b| b.is_ascii_digit()) {
+                let (wave, waypoint) = wave_entry(label)?;
+                if plan.legacy && !matches!(waypoint, 61 | 62 | 65) {
                     return None;
                 }
-                let wave = number.parse::<u8>().ok().filter(|&n| n > 0)?;
-                let waypoint = match entry {
-                    "61" => 61,
-                    "62" => 62,
-                    "65" => 65,
-                    _ => return None,
-                };
                 (waypoint, Some(wave), visit)
             }
         };
@@ -260,6 +327,8 @@ impl Signal {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Navigation {
+    pub plan: DefencePlan,
+    pub priority_unit: Option<crate::sim::intern::InternedId>,
     pub signal: Option<Signal>,
     pub introductions: bool,
     pub enabled: bool,
@@ -374,7 +443,7 @@ impl Navigation {
     }
 
     pub fn focus(&self) -> Option<usize> {
-        if self.visit.is_some_and(|v| v.waypoint == WAYPOINTS[2]) {
+        if self.visit.is_some_and(|v| v.waypoint == self.plan.sites[2]) {
             return Some(2);
         }
         self.opening.as_ref().and_then(Opening::focus)
@@ -510,6 +579,23 @@ pub fn edge_box([x, y, w, h]: BoxPx, panel: BoxPx, [tx, ty]: [i32; 2], used: &[B
 #[cfg(all(test, tests_app_presentation))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mission_layout_uses_authored_waypoints_and_intro_waves() {
+        let plan = DefencePlan::parse("17,21,31,41", "10,11,12,13", "2,7").unwrap();
+        assert_eq!(plan.home, 17);
+        assert_eq!(plan.sites, [21, 31, 41]);
+        assert_eq!(plan.intel(7), Some(Intel::Gun));
+        assert_eq!(plan.intel(2), Some(Intel::Rifle));
+        assert_eq!(plan.intel(5), None);
+        assert_eq!(Signal::from_plan("KW:WEST", plan).unwrap().0.waypoint, 12);
+        assert_eq!(Signal::from_plan("KW:MAJOR07_80", plan).unwrap().0.waypoint, 80);
+        assert!(Signal::from_plan("KW:MAJOR07_1000", plan).is_none());
+        assert!(DefencePlan::parse("17,21,31", "1,2,3,4", "2,7").is_none());
+        assert!(DefencePlan::parse("17,21,31,41", "1,-2,3,4", "2,7").is_none());
+        assert!(DefencePlan::parse("17,21,31,41", "1,2,3,4", "2,2").is_none());
+        assert_eq!(DefencePlan::parse("17,21,31,41", "1,2,3,4", "0,0").unwrap().intel(5), None);
+    }
 
     #[test]
     fn visit_holds_two_full_seconds_after_arrival_then_restores_the_exact_view() {
