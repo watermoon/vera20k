@@ -171,6 +171,59 @@ fn tactical_misses_consume_rounds_and_suppress_across_frame_wrap() {
 }
 
 #[test]
+fn tactical_garrison_misses_suppress_without_chipping_health_and_hits_do_not_double_count() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    for (accuracy, pass, man_hp, house_hp) in
+        [(0, 100, 125, 500), (100, 100, 95, 500), (100, 0, 125, 470)]
+    {
+        let (mut sim, rules, shooter, man) = configured_arena(
+            accuracy,
+            &format!("Tactical.Garrison=yes\nUC.PassThrough={pass}%\nUC.DamageMultiplier=100%"),
+        );
+        let house = sim
+            .spawn_object("House", "Russians", 8, 11, 0, &rules)
+            .unwrap();
+        sim.techno_limbo_with_context(man, crate::sim::world::UninitContext::new(&rules));
+        sim.substrate.attach_garrison_occupant(house, man).unwrap();
+        assert!(sim.apply_command(
+            "Americans",
+            &crate::sim::command::Command::Attack {
+                attacker_id: shooter,
+                target_id: house
+            },
+            Some(&rules),
+        ));
+        crate::sim::arena_fixture::discover(&mut sim, house);
+        crate::sim::arena_fixture::own(&mut sim, shooter);
+        crate::sim::combat::garrison_orders::observe(&mut sim, house, &rules, None);
+        let grid = sim.path_grid_snapshot().unwrap();
+        for _ in 0..8 {
+            sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
+        }
+        let entities = sim.entities();
+        assert!(
+            entities
+                .get(man)
+                .unwrap()
+                .infantry
+                .unwrap()
+                .tactical
+                .suppressed(8)
+        );
+        assert_eq!(
+            entities.health(man).unwrap().current(),
+            man_hp,
+            "accuracy={accuracy} pass={pass}"
+        );
+        assert_eq!(
+            entities.health(house).unwrap().current(),
+            house_hp,
+            "accuracy={accuracy} pass={pass}"
+        );
+    }
+}
+
+#[test]
 fn tactical_burst_reload_and_supply_survive_serialization() {
     use vera20k_sim_world::sim::infantry_state::InfantryRuntime;
     let (_, rules, _, _) = arena(100);

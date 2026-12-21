@@ -3521,6 +3521,10 @@ fn emit_detonation_receivers<'r>(
                 warhead,
                 rules,
             );
+            // Tactical misses already applied suppression at launch. Sending a zero
+            // hit to a passenger would raise it to one point in the defence step.
+            let tactical_miss = detonation.payload.base_damage == 0
+                && weapon.is_some_and(|gun| gun.tactical.is_some());
             // applyOccupantDamage, snapped bullets only: a shot that passes
             // through to a garrison's occupant is neutered.
             if ares_snapped_target(
@@ -3531,6 +3535,7 @@ fn emit_detonation_receivers<'r>(
                 detonation,
             )
             .is_some()
+                && !tactical_miss
                 && let Some(hit) = detonation_phases::occupant_hit(
                     &mut world.substrate.entities,
                     &world.interner,

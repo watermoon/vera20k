@@ -118,6 +118,23 @@ impl TextHud {
         self.text_tinted(rect, text, position, color, label.map_or(0.0, |(depth, _)| depth), label.map(|(_, count)| count), None);
     }
 
+    /// Scale in layout pixels before the font projects the line into the window.
+    pub(crate) fn scaled_text(
+        &mut self,
+        rect: Rect,
+        text: &str,
+        position: [f32; 2],
+        color: Rgba,
+        scale: f32,
+    ) {
+        let draw = NodeDraw {
+            position: Some(position),
+            text_scale: Some(scale),
+            ..Default::default()
+        };
+        self.nodes.text(rect, text, color, draw);
+    }
+
     /// A text at `depth`, revealing `reveal` of its units when a label, in
     /// the host's exact `tint` where `color` only rounds it.
     pub(crate) fn text_tinted(

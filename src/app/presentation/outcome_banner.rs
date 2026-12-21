@@ -250,8 +250,6 @@ pub(crate) fn report_instances(
     settings: &RetailOptionsProfile,
     huds: &mut BannerHuds,
 ) -> Option<(Vec<SpriteInstance>, Vec<SpriteInstance>)> {
-    use crate::app::presentation::text_hud::rgb;
-    use vera20k_gui::Rect;
     let kind = view.scenario_exit_verdict()?;
     let sim = &view.sim_runtime.runtime()?.simulation;
     let (key, [cx, cy, cz]) = sim.trigger_runtime().mission_report()?;
@@ -284,21 +282,41 @@ pub(crate) fn report_instances(
     let (wx, wy) = crate::util::lepton::absolute_leptons_to_screen(cx, cy, cz);
     let tx = ((wx - cam[0]) * zoom).round() as i32;
     let ty = ((wy - cam[1]) * zoom).round() as i32;
-    let font = &renderer.bit_font;
+    let tracker = view
+        .match_presentation
+        .effects()
+        .mission_progress
+        .map(|p| super::mission_layout::tracker_bounds(bounds, p.support.is_some()));
+    Some(report_card(
+        &renderer.bit_font,
+        huds,
+        bounds,
+        cam,
+        [tx, ty],
+        tracker,
+        lines.each_ref().map(String::as_str),
+        accent,
+    ))
+}
+
+fn report_card(
+    font: &crate::render::bit_font::BitFont,
+    huds: &mut BannerHuds,
+    bounds: [i32; 4],
+    cam: [f32; 2],
+    [tx, ty]: [i32; 2],
+    tracker: Option<[i32; 4]>,
+    lines: [&str; 3],
+    accent: [u8; 3],
+) -> (Vec<SpriteInstance>, Vec<SpriteInstance>) {
+    use crate::app::presentation::text_hud::rgb;
+    use vera20k_gui::Rect;
     let fh = font.cell_height().ceil() as i32;
     // GAME.FNT uses a small cell. Keep the detail legible when the game
     // surface is downsampled to a desktop window.
-    let widths = lines.each_ref().map(|line| font.text_width(line).max(1) as i32);
-    let width = (widths[1] * 2 + 56)
-        .max(450)
-        .min((bounds[2] - 8).max(40));
-    let scales = [0, 1, 2].map(|i| {
-        [2.5_f32, 2.0, 1.5][i].min((width - 32) as f32 / widths[i] as f32)
-    });
+    let widths = lines.map(|line| font.text_width(line).max(1) as i32);
+    let width = (widths[1] * 2 + 56).max(450).min((bounds[2] - 8).max(40));
     let height = 6 * fh + 60;
-    let tracker = view.match_presentation.effects().mission_progress.map(|p| {
-        super::mission_layout::tracker_bounds(bounds, p.support.is_some())
-    });
     let card = super::mission_layout::place(bounds, [tx, ty], [width, height], tracker);
     let (left, top) = (card.x, card.y);
     huds.clear();
@@ -343,39 +361,26 @@ pub(crate) fn report_instances(
     }
     let colors = [accent, [255, 249, 238], [194, 206, 211]];
     let rows = [top + 15, top + 5 * fh / 2 + 26, top + 9 * fh / 2 + 43];
-    for (i, line) in lines.iter().enumerate() {
-        let tw = widths[i];
+    // The font emits window coordinates. Keep centering and line sizing in
+    // the card's layout space, before the viewport applies its camera and zoom.
+    for (i, line) in lines.into_iter().enumerate() {
+        let scale = [2.5_f32, 2.0, 1.5][i].min((width - 32) as f32 / widths[i] as f32);
+        let tw = (widths[i] as f32 * scale).ceil() as i32;
+        let th = (fh as f32 * scale).ceil() as i32;
         let x = left + (width - tw) / 2;
-        hud.text(
-            Rect::new(x, rows[i], tw, fh),
+        hud.scaled_text(
+            Rect::new(x, rows[i], tw, th),
             line,
             [cam[0] + x as f32, cam[1] + rows[i] as f32],
             rgb(colors[i]),
-            None,
+            scale,
         );
     }
     hud.finish(font);
-    let middle = cam[0] + (left + width / 2) as f32;
-    let glyphs = hud
-        .glyphs()
-        .copied()
-        .map(|mut glyph| {
-            let row = if glyph.position[1] < cam[1] + rows[1] as f32 - 3.0 {
-                0
-            } else if glyph.position[1] < cam[1] + rows[2] as f32 - 3.0 {
-                1
-            } else {
-                2
-            };
-            let scale = scales[row];
-            glyph.position[0] = middle + (glyph.position[0] - middle) * scale;
-            let baseline = cam[1] + rows[row] as f32;
-            glyph.position[1] = baseline + (glyph.position[1] - baseline) * scale;
-            glyph.size = glyph.size.map(|v| v * scale);
-            glyph
-        })
-        .collect();
-    Some((hud.boxes().copied().collect(), glyphs))
+    (
+        hud.boxes().copied().collect(),
+        hud.glyphs().copied().collect(),
+    )
 }
 
 pub(crate) fn instances(
@@ -499,6 +504,83 @@ fn banner_quad(
 #[cfg(all(test, tests_app_presentation))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mission_report_keeps_all_three_lines_inside_the_card_after_window_scaling() {
+        use crate::render::bit_font::{TextRaster, tests::make_test_font};
+        let lines = [
+            "任务失败",
+            "宛平西门 · 日军进入西门警戒区",
+            "单击或按回车继续",
+        ];
+        let widths: Vec<_> = lines.concat().encode_utf16().map(|c| (c, 16)).collect();
+        let font = make_test_font(&widths, 4);
+        let cam = [-1100.5, 5460.0];
+        let mut huds = BannerHuds::default();
+        for (raster, width) in [
+            (TextRaster::NATIVE, 1600),
+            (
+                TextRaster {
+                    camera: cam,
+                    ..TextRaster::NATIVE
+                },
+                1600,
+            ),
+            (
+                TextRaster {
+                    scale: 2.0,
+                    origin: [0.0; 2],
+                    camera: cam,
+                },
+                1600,
+            ),
+            (
+                TextRaster {
+                    scale: 1.25,
+                    origin: [13.0, 7.0],
+                    camera: cam,
+                },
+                472,
+            ),
+        ] {
+            font.set_raster(raster);
+            let (boxes, glyphs) = report_card(
+                &font,
+                &mut huds,
+                [0, 0, width, 1080],
+                cam,
+                [width / 2, 540],
+                None,
+                lines,
+                [255, 150, 127],
+            );
+            let card = raster.quad(boxes[2]); // Inner panel after the shadow and border.
+            let mut bottom = card.position[1];
+            let mut glyphs = glyphs.iter();
+            for line in lines {
+                let mut row_bottom = bottom;
+                for _ in line.chars().filter(|c| !c.is_whitespace()) {
+                    let glyph = glyphs.next().expect("missing report glyph");
+                    assert!(glyph.alpha > 0.0 && glyph.size.iter().all(|&v| v > 0.0));
+                    assert!(glyph.position[1] >= bottom, "{raster:?}: {line} overlaps");
+                    for axis in 0..2 {
+                        assert!(
+                            glyph.position[axis] >= card.position[axis]
+                                && glyph.position[axis] + glyph.size[axis]
+                                    <= card.position[axis] + card.size[axis],
+                            "{raster:?}: {line} at {:?} outside {:?} + {:?}",
+                            glyph.position,
+                            card.position,
+                            card.size,
+                        );
+                    }
+                    row_bottom = row_bottom.max(glyph.position[1] + glyph.size[1]);
+                }
+                bottom = row_bottom;
+            }
+            assert!(glyphs.next().is_none());
+        }
+    }
 
     /// House4F8657 clears Won when the whole-Vox wait ends, before Main_Game
     /// routes the result; the banner keeps its text through that frame.
